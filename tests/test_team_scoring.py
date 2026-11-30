@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # Copyright David Lewis
 """
-Team game totals when the lineup changes in the middle of a series.
+Team game points: lineup changes in the middle of a series, and ties.
+
+A tied game or a tied series splits its point between the two teams (0.5
+each on a regular week, 1 each on a position night).
 
 A blind that covers only some games must score in those games: a bowler who
 leaves after game 2 is replaced by a blind in game 3, and a late arrival is
@@ -9,7 +12,7 @@ covered by a blind in the games he missed.
 
 The tests build their own season in an empty scratch database, so they never
 touch league data. Run this module on its own:
-    python3 -m unittest tests.test_blind_slots
+    python3 -m unittest tests.test_team_scoring
 """
 
 import os
@@ -33,7 +36,7 @@ HCP = 50          # every test bowler carries this prior handicap
 BLIND = 125 + 60  # blind scratch + blind handicap, per game
 
 
-class BlindSlotsTest(unittest.TestCase):
+class TeamScoringTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -43,7 +46,7 @@ class BlindSlotsTest(unittest.TestCase):
         cls.ctx = cls.app.app_context()
         cls.ctx.push()
 
-        season = Season(name='test-blind-slots', start_date=date(2000, 9, 1),
+        season = Season(name='test-team-scoring', start_date=date(2000, 9, 1),
                         num_weeks=22, is_active=False)
         db.session.add(season)
         db.session.flush()
@@ -164,6 +167,45 @@ class BlindSlotsTest(unittest.TestCase):
                           (both, 140 + HCP + BLIND)])
         pts = score_position_night(self.sid, wk)
         self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (2, 6))
+
+    def test_tied_game_splits_the_point(self):
+        wk = 3
+        self._week(wk)
+        a, b, _ = self.bowlers[self.t1.id]
+        x, y, _ = self.bowlers[self.t2.id]
+        self._row(wk, self.t1, (140, 150, 150), a)
+        self._row(wk, self.t1, (140, 140, 140), b)
+        self._row(wk, self.t2, (130, 140, 140), x)
+        self._row(wk, self.t2, (150, 140, 140), y)   # game 1 tied 280-280
+        db.session.commit()
+
+        r = score_matchup(self.sid, wk, 1)
+        # Game 1 split; team 1 takes games 2 and 3 and the series.
+        self.assertEqual((r[self.t1.id], r[self.t2.id]), (3.5, 0.5))
+
+    def test_tied_series_splits_the_point(self):
+        wk = 4
+        self._week(wk)
+        a = self.bowlers[self.t1.id][0]
+        x = self.bowlers[self.t2.id][0]
+        self._row(wk, self.t1, (150, 140, 130), a)
+        self._row(wk, self.t2, (130, 140, 150), x)   # 1 game each, 1 tied, series tied
+        db.session.commit()
+
+        r = score_matchup(self.sid, wk, 1)
+        self.assertEqual((r[self.t1.id], r[self.t2.id]), (2, 2))
+
+    def test_position_night_tie_splits_two_points(self):
+        wk = 22
+        self._week(wk, position_night=True, matchups=(1, 2))
+        a = self.bowlers[self.t1.id][0]
+        x = self.bowlers[self.t2.id][0]
+        self._row(wk, self.t1, (150, 150, 150), a)
+        self._row(wk, self.t2, (150, 140, 140), x)   # game 1 tied
+        db.session.commit()
+
+        pts = score_position_night(self.sid, wk)
+        self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (7, 1))
 
 
 if __name__ == '__main__':

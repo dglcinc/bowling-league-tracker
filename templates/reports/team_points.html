@@ -43,15 +43,15 @@
       <tr{% if i == 0 %} style="background-color:#ffff99;-webkit-print-color-adjust:exact;print-color-adjust:exact"{% endif %}>
         <td>{{ i + 1 }}</td>
         <td>{{ first_half[i].team.name }}</td>
-        <td class="text-end fw-bold">{{ first_half[i].points }}</td>
+        <td class="text-end fw-bold">{{ first_half[i].points | points }}</td>
         <td class="table-secondary"></td>
         <td>{{ i + 1 }}</td>
         <td>{{ second_half[i].team.name }}</td>
-        <td class="text-end fw-bold">{{ second_half[i].points }}</td>
+        <td class="text-end fw-bold">{{ second_half[i].points | points }}</td>
         <td class="table-secondary"></td>
         <td>{{ i + 1 }}</td>
         <td>{{ overall[i].team.name }}</td>
-        <td class="text-end fw-bold">{{ overall[i].points }}</td>
+        <td class="text-end fw-bold">{{ overall[i].points | points }}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -85,8 +85,8 @@
       <td>{{ wd.week.week_num }}{% if wd.week.is_position_night %} &#9733;{% endif %}</td>
       <td class="text-nowrap">{{ wd.week.date.strftime('%b %d') if wd.week.date else '' }}</td>
       {% for row in wd.teams %}
-      <td class="text-center">{{ row.pts_a | int if row.pts_a == row.pts_a | int else row.pts_a }}</td>
-      <td class="text-center">{{ row.pts_b | int if row.pts_b == row.pts_b | int else row.pts_b }}</td>
+      <td class="text-center">{{ row.pts_a | points }}</td>
+      <td class="text-center">{{ row.pts_b | points }}</td>
       <td class="text-center fw-bold">{{ row.total | int if row.total == row.total | int else row.total }}</td>
       {% endfor %}
       <td class="text-center fw-bold">{{ wd.grand_total | int if wd.grand_total == wd.grand_total | int else wd.grand_total }}</td>

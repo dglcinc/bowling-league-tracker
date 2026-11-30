@@ -34,6 +34,7 @@ Teams: 4. Bowlers: ~65 total (mix of active and inactive).
 ### Points per Matchup (regular weeks)
 - 1 point per game: team with higher total handicap pinfall wins (3 games = up to 3 pts)
 - 1 point for series: team with higher total handicap wood wins
+- A tied game or a tied series splits its point, 0.5 to each team (on a position night, 1 each of the 2 points). `score_matchup` and `score_position_night` award the split; templates print points through the `points` Jinja filter (registered in `app.py`), which shows whole numbers bare and a split as `4.5` — use it for any new points cell, never `| int`, which drops the half.
 - Max 4 points per matchup; each team plays 2 matchups → max 8 points per team per week
 - Forfeit: if a team has no players on a sheet, present team wins all 4 points
 
@@ -75,6 +76,8 @@ handicap = ROUND((200 - tonight_avg) * 0.9)
 handicap = prior_year_handicap  (unchanged until 6 games reached)
 ```
 
+A bowler averaging above 200 gets a negative handicap (208 → −7). This is intended: the handicap base is 200.
+
 ### "Use This Handicap" display rule
 Show prior-year handicap if cumulative games ≤ 3, otherwise current calculated handicap. (6-game threshold governs actual calculation; 3-game threshold governs display on the print sheet.)
 
@@ -110,7 +113,7 @@ All stats computed on the fly from `matchup_entries` — nothing derived stored 
 ### Key notes
 - **One row per bowler-week is not guaranteed** (see `extra_entry` under Routes). `merge_week_entries()` in `calculations.py` collapses a bowler's rows for the same week into a `BowlerWeek` that keeps game slots (G1 from the extra lane + G2/G3 from a matchup = one 3-game series). `get_bowler_entries` / `get_bowler_entries_bulk` / `get_weekly_prizes` return merged rows, so averages, handicaps, highs and prizes see one week. Any new code that reads `MatchupEntry` per bowler-week straight from the DB should pass it through `merge_week_entries()`.
 - Team game totals in `score_matchup` / `score_position_night` read `game1`–`game3` by slot, so a bowler who skipped G1 has G2 counted in game 2.
-- **Lineup changes mid-series**: enter the departing bowler's games in the slots he bowled and add a second Blind row with 125 only in the games the blind covered (clear the auto-filled slots). `entry_game_slots(entry, season)` in `calculations.py` returns the three slots for any row — a blind scores `blind_scratch` in each filled slot, and a blind row with no games stored covers all three. `score_matchup`, `score_position_night` and `get_position_night_breakdown` all read slots through it; new team-total code should too. `tests/test_blind_slots.py` covers it on a scratch DB (`python3 -m unittest tests.test_blind_slots`, run alone).
+- **Lineup changes mid-series**: enter the departing bowler's games in the slots he bowled and add a second Blind row with 125 only in the games the blind covered (clear the auto-filled slots). `entry_game_slots(entry, season)` in `calculations.py` returns the three slots for any row — a blind scores `blind_scratch` in each filled slot, and a blind row with no games stored covers all three. `score_matchup`, `score_position_night` and `get_position_night_breakdown` all read slots through it; new team-total code should too. `tests/test_team_scoring.py` covers it and ties on a scratch DB (`python3 -m unittest tests.test_team_scoring`, run alone).
 - `MatchupEntry.matchup_num` (1–4) identifies which lane pair — critical for correct scoring; historical data required manual assignment via admin Assign Matchups tool
 - `TeamPoints.points_earned` is Float to handle tied games (0.5 pts each)
 - `Season.bowling_format`: `'single'` (G1–G3, 8 lanes) or `'double'` (G1–G6, 4 lanes). Both current seasons are 'single'.

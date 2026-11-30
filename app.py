@@ -290,6 +290,9 @@ def create_app():
     cache.init_app(app, config={'CACHE_TYPE': 'SimpleCache', 'CACHE_DEFAULT_TIMEOUT': 600})
 
     app.jinja_env.globals['enumerate'] = enumerate
+    # Team points: whole numbers print bare, a split point prints as 4.5
+    app.jinja_env.filters['points'] = lambda p: (
+        '' if p is None else str(int(p)) if float(p).is_integer() else f'{p:g}')
     from routes.admin import ATTACH_MAX_TOTAL, _fmt_size
     app.jinja_env.globals['attach_limit'] = _fmt_size(ATTACH_MAX_TOTAL)
 
