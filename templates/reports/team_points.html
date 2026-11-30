@@ -42,12 +42,16 @@
       {% for i in range(overall | length) %}
       <tr{% if i == 0 %} style="background-color:#ffff99;-webkit-print-color-adjust:exact;print-color-adjust:exact"{% endif %}>
         <td>{{ i + 1 }}</td>
-        <td>{{ first_half[i].team.name }}</td>
-        <td class="text-end fw-bold">{{ first_half[i].points | points }}</td>
+        {# A half with no points yet (the second half before it starts) has no rows #}
+        {% set h = first_half[i] if i < first_half | length else none %}
+        <td>{{ h.team.name if h else '' }}</td>
+        <td class="text-end fw-bold">{{ h.points | points if h else '' }}</td>
         <td class="table-secondary"></td>
         <td>{{ i + 1 }}</td>
-        <td>{{ second_half[i].team.name }}</td>
-        <td class="text-end fw-bold">{{ second_half[i].points | points }}</td>
+        {# A half with no points yet (the second half before it starts) has no rows #}
+        {% set h = second_half[i] if i < second_half | length else none %}
+        <td>{{ h.team.name if h else '' }}</td>
+        <td class="text-end fw-bold">{{ h.points | points if h else '' }}</td>
         <td class="table-secondary"></td>
         <td>{{ i + 1 }}</td>
         <td>{{ overall[i].team.name }}</td>
