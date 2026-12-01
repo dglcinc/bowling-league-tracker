@@ -207,6 +207,34 @@ class TeamScoringTest(unittest.TestCase):
         pts = score_position_night(self.sid, wk)
         self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (7, 1))
 
+    def test_unbowled_games_award_nothing(self):
+        # Saved after game 1: games 2 and 3 are 0-0 and must not split a point.
+        wk = 5
+        self._week(wk)
+        a = self.bowlers[self.t1.id][0]
+        x = self.bowlers[self.t2.id][0]
+        self._row(wk, self.t1, (150, None, None), a)
+        self._row(wk, self.t1, (125, None, None))    # blind filled for game 1 only
+        self._row(wk, self.t2, (140, None, None), x)
+        self._row(wk, self.t2, (125, None, None))
+        db.session.commit()
+
+        r = score_matchup(self.sid, wk, 1)
+        # Team 1 takes game 1 and leads the series; nothing else is awarded.
+        self.assertEqual((r[self.t1.id], r[self.t2.id]), (2, 0))
+
+    def test_position_night_unbowled_games_award_nothing(self):
+        wk = 21
+        self._week(wk, position_night=True, matchups=(1, 2))
+        a = self.bowlers[self.t1.id][0]
+        x = self.bowlers[self.t2.id][0]
+        self._row(wk, self.t1, (150, None, None), a)
+        self._row(wk, self.t2, (140, None, None), x)
+        db.session.commit()
+
+        pts = score_position_night(self.sid, wk)
+        self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (4, 0))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -9,6 +9,7 @@ from models import (db, Season, Week, ScheduleEntry, MatchupEntry,
                     TeamPoints, Roster, Bowler, TournamentEntry, Team,
                     BanquetConfig, BanquetAttendee, EXTRA_MATCHUP_NUM)
 from calculations import (score_matchup, score_position_night, calculate_handicap,
+                          handicap_from_tonight,
                           get_weekly_prizes, get_team_standings, get_matchup_breakdown,
                           get_position_night_breakdown, get_bowler_stats,
                           get_hr_qualifiers, get_hr_past_champions,
@@ -414,7 +415,10 @@ def matchup_entry(season_id, week_num, matchup_num):
                   .all())
         for r in roster:
             hcp = calculate_handicap(r.bowler_id, season_id, week_num)
-            roster_data[r.bowler_id] = {'handicap': hcp, 'roster': r}
+            roster_data[r.bowler_id] = {
+                'handicap': hcp, 'roster': r,
+                'tonight': handicap_from_tonight(r.bowler_id, season_id, week_num),
+            }
 
     breakdown = get_matchup_breakdown(season_id, week_num, matchup_num)
     return render_template('entry/matchup_entry.html',
@@ -685,6 +689,7 @@ def position_entry(season_id, week_num, pairing_num):
             roster_data[r.bowler_id] = {
                 'handicap': calculate_handicap(r.bowler_id, season_id, week_num),
                 'roster': r,
+                'tonight': handicap_from_tonight(r.bowler_id, season_id, week_num),
             }
 
     return render_template('entry/position_entry.html',
