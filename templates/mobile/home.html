@@ -157,7 +157,7 @@
     {% set l = last_week_champ[1] if last_week_champ | length > 1 else none %}
     <div class="m-card-main result-win">{{ w.team.name }} won</div>
     {% if l %}
-    <div class="m-card-sub">over {{ l.team.name }}, {{ w.pts | int }}–{{ l.pts | int }}</div>
+    <div class="m-card-sub">over {{ l.team.name }}, {{ w.pts | points }}–{{ l.pts | points }}</div>
     {% endif %}
 
   {% elif last_week_type == 'solo' and last_week_top3 %}
@@ -179,7 +179,7 @@
     {% else %}
     <div class="m-card-main result-tie">Your team tied{% if last_week_opp %} {{ last_week_opp.name }}{% endif %}</div>
     {% endif %}
-    <div class="m-card-sub">{{ last_week_pts | int }}–{{ last_week_opp_pts | int }}</div>
+    <div class="m-card-sub">{{ last_week_pts | points }}–{{ last_week_opp_pts | points }}</div>
 
   {% elif last_week_type == 'regular' and not my_team %}
     <div class="m-card-sub text-muted">Sign in to see your result.</div>

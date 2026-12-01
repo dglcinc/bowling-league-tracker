@@ -370,6 +370,7 @@ def score_matchup(season_id, week_num, matchup_num):
     Returns dict: {team_id: points, ...} plus details.
 
     For regular weeks: 1 pt per game (higher hcp total wins) + 1 pt series.
+    A tied game or a tied series splits its point, 0.5 to each team.
     For position nights: aggregation happens at a higher level (score_position_night).
     Forfeit: if one team has 0 bowlers, present team gets all 4 points.
     """
@@ -444,7 +445,9 @@ def score_matchup(season_id, week_num, matchup_num):
             t1_pts += 1
         elif t2_g > t1_g:
             t2_pts += 1
-        # Tie: no point awarded
+        else:
+            t1_pts += 0.5
+            t2_pts += 0.5
         game_detail.append({'team1_total': t1_g, 'team2_total': t2_g})
 
     # Series point
@@ -454,6 +457,9 @@ def score_matchup(season_id, week_num, matchup_num):
         t1_pts += 1
     elif t2_series > t1_series:
         t2_pts += 1
+    else:
+        t1_pts += 0.5
+        t2_pts += 0.5
 
     return {
         team1_id: t1_pts,
@@ -593,6 +599,7 @@ def score_position_night(season_id, week_num):
     """
     Position night: aggregate all matchup sheets for each team pairing.
     Returns {team_id: points} — 2 pts per game (3 games) + 2 pts series = max 8 per pairing.
+    A tied game or a tied series splits its 2 points, 1 to each team.
     """
     season = db.session.get(Season, season_id)
     schedule = ScheduleEntry.query.filter_by(
@@ -648,6 +655,9 @@ def score_position_night(season_id, week_num):
                 t1_pts += 2
             elif agg_t2[g] > agg_t1[g]:
                 t2_pts += 2
+            else:
+                t1_pts += 1
+                t2_pts += 1
 
         t1_series = sum(agg_t1)
         t2_series = sum(agg_t2)
@@ -655,6 +665,9 @@ def score_position_night(season_id, week_num):
             t1_pts += 2
         elif t2_series > t1_series:
             t2_pts += 2
+        else:
+            t1_pts += 1
+            t2_pts += 1
 
         result[t1_id] = result.get(t1_id, 0) + t1_pts
         result[t2_id] = result.get(t2_id, 0) + t2_pts

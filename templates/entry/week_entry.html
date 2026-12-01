@@ -270,7 +270,7 @@
         {% for row in weekly_team_pts %}
         {% if row.team.id == sched0.team1.id or row.team.id == sched0.team2.id %}
         <span class="badge bg-{{ 'success' if row.points > 8 else 'secondary' }} me-1">
-          {{ row.team.name }}: {{ row.points | int if row.points == row.points | int else row.points }} pts
+          {{ row.team.name }}: {{ row.points | points }} pts
         </span>
         {% endif %}
         {% endfor %}
@@ -328,7 +328,7 @@
               {% set tpts = mpts.get(md.team.id) %}
               {% if tpts is not none %}
               <span class="badge bg-{{ 'success' if tpts > 2 else 'secondary' }} float-end">
-                {{ tpts | int if tpts == tpts | int else tpts }} pts
+                {{ tpts | points }} pts
               </span>
               {% endif %}
             </div>
@@ -461,7 +461,7 @@
   {% for row in weekly_team_pts %}
   <tr>
     <td>{{ row.team.name }}</td>
-    <td class="text-end fw-bold">{{ row.points | int if row.points == row.points | int else row.points }}</td>
+    <td class="text-end fw-bold">{{ row.points | points }}</td>
   </tr>
   {% endfor %}
   </tbody>

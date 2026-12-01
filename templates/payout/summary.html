@@ -234,7 +234,7 @@
       <tr>
         <td>{{ row.place }}</td>
         <td>{{ row.team.name }}</td>
-        <td class="text-end">{{ row.points }}</td>
+        <td class="text-end">{{ row.points | points }}</td>
         <td class="text-end fw-bold">${{ row.amount | int }}</td>
       </tr>
       {% else %}

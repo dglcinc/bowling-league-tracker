@@ -196,8 +196,8 @@
       {% set sh_pts = second_half_map.get(sy['team'].id, 0) %}
       <tr>
         <td>{{ sy['team'].name }}</td>
-        <td class="text-end fw-bold"{% if fh_pts == fh_max %} style="background-color:#ffff99;-webkit-print-color-adjust:exact;print-color-adjust:exact"{% endif %}>{{ fh_pts }}</td>
-        <td class="text-end fw-bold"{% if sh_pts == sh_max %} style="background-color:#ffff99;-webkit-print-color-adjust:exact;print-color-adjust:exact"{% endif %}>{{ sh_pts }}</td>
+        <td class="text-end fw-bold"{% if fh_pts == fh_max %} style="background-color:#ffff99;-webkit-print-color-adjust:exact;print-color-adjust:exact"{% endif %}>{{ fh_pts | points }}</td>
+        <td class="text-end fw-bold"{% if sh_pts == sh_max %} style="background-color:#ffff99;-webkit-print-color-adjust:exact;print-color-adjust:exact"{% endif %}>{{ sh_pts | points }}</td>
         <td class="text-end fw-bold"{% if sy['points'] == fy_max %} style="background-color:#ffff99;-webkit-print-color-adjust:exact;print-color-adjust:exact"{% endif %}>{{ sy['points'] }}</td>
       </tr>
       {% endfor %}

@@ -230,7 +230,7 @@
           {% set l = last_week_champ[1] if last_week_champ | length > 1 else none %}
           <div class="result-win" style="font-size:.95rem">
             {{ w.team.name }} won
-            {% if l %}<span class="fw-normal" style="color:#495057;font-size:.9rem"> over {{ l.team.name }}, {{ w.pts | int }}–{{ l.pts | int }}</span>{% endif %}
+            {% if l %}<span class="fw-normal" style="color:#495057;font-size:.9rem"> over {{ l.team.name }}, {{ w.pts | points }}–{{ l.pts | points }}</span>{% endif %}
           </div>
 
         {% elif last_week_type == 'solo' and last_week_top3 %}
@@ -248,17 +248,17 @@
           {% if last_week_pts > last_week_opp_pts %}
           <div class="result-win">
             Your team beat{% if last_week_opp %} {{ last_week_opp.name }},{% endif %}
-            {{ last_week_pts | int }}–{{ last_week_opp_pts | int }}
+            {{ last_week_pts | points }}–{{ last_week_opp_pts | points }}
           </div>
           {% elif last_week_pts < last_week_opp_pts %}
           <div class="result-loss">
             Your team lost to{% if last_week_opp %} {{ last_week_opp.name }},{% endif %}
-            {{ last_week_pts | int }}–{{ last_week_opp_pts | int }}
+            {{ last_week_pts | points }}–{{ last_week_opp_pts | points }}
           </div>
           {% else %}
           <div class="result-tie">
             Your team tied{% if last_week_opp %} {{ last_week_opp.name }},{% endif %}
-            {{ last_week_pts | int }}–{{ last_week_opp_pts | int }}
+            {{ last_week_pts | points }}–{{ last_week_opp_pts | points }}
           </div>
           {% endif %}
 
@@ -328,7 +328,7 @@
               <td style="text-align:right;{% if sh_lead %}background:#fff9c4;font-weight:700;color:#555{% else %}color:#6c757d{% endif %}">
                 {% if row.sh %}{{ row.sh | int }}{% else %}—{% endif %}
               </td>
-              <td style="text-align:right;font-weight:700;color:#1b3a6b">{{ row.points | int }}</td>
+              <td style="text-align:right;font-weight:700;color:#1b3a6b">{{ row.points | points }}</td>
             </tr>
             {% endfor %}
           </tbody>
