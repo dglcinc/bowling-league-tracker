@@ -1,0 +1,164 @@
+{# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -- Copyright David Lewis #}
+{#
+  Live team totals for the score entry pages (matchup_entry, position_entry).
+  Needs `teams`, `roster_data` and `season` in context. Include it inside the
+  form, below the score tables. It reads every row that holds a
+  select.bowler-select (data-team = team number) and inputs named *_game1..3,
+  so rows on several lane pairs add up, as position night scoring does.
+
+  A game counts as started once a rostered bowler on either team has a score
+  in it. A blind adds its pins only to started games, and its score cell is
+  filled when the game starts. The arithmetic mirrors score_matchup() in
+  calculations.py; change the two together.
+#}
+<style>
+  .live-totals { position: sticky; bottom: 0; z-index: 5; background: var(--bs-body-bg, #fff);
+                 border-top: 2px solid var(--bs-border-color, #dee2e6); padding: 4px 0; }
+  .live-totals td, .live-totals th { font-variant-numeric: tabular-nums; }
+  .live-totals .lead-row td { font-size: .85em; }
+</style>
+<div class="live-totals no-print" id="live-totals">
+  <table class="table table-sm table-bordered mb-0 text-center">
+    <thead>
+      <tr>
+        <th class="text-start">Running total with handicap</th>
+        <th>G1</th><th>G2</th><th>G3</th><th>Series</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for team in teams %}
+      <tr data-live-team="{{ team.number }}" data-live-name="{{ team.name }}">
+        <td class="text-start">{{ team.name }}</td>
+        <td></td><td></td><td></td><td class="fw-bold"></td>
+      </tr>
+      {% endfor %}
+      <tr class="lead-row table-light" data-live-lead>
+        <td class="text-start text-muted">Lead</td>
+        <td></td><td></td><td></td><td></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<script>
+window.liveTotals = (function () {
+  const blindScratch = {{ season.blind_scratch }};
+  const blindHcp = {{ season.blind_handicap }};
+  const hcpBase = {{ season.handicap_base }};
+  const hcpFactor = {{ season.handicap_factor }};
+  const handicaps = { {% for bid, r in roster_data.items() %}{{ bid }}: {{ r.handicap }},{% endfor %} };
+  // Bowlers with no prior handicap and under six games: handicap comes from tonight's average
+  const tonight = new Set([{% for bid, r in roster_data.items() if r.tonight %}{{ bid }},{% endfor %}]);
+  const box = document.getElementById('live-totals');
+  const teamRows = [...box.querySelectorAll('tr[data-live-team]')];
+  const leadRow = box.querySelector('tr[data-live-lead]');
+
+  function val(inp) {
+    if (!inp || inp.value.trim() === '') return null;
+    const n = parseInt(inp.value, 10);
+    return isNaN(n) ? null : n;
+  }
+
+  // Python's round(): halves go to the even integer
+  function roundHalfEven(x) {
+    const f = Math.floor(x);
+    if (x - f === 0.5) return f % 2 === 0 ? f : f + 1;
+    return Math.round(x);
+  }
+
+  function rows() {
+    return [...document.querySelectorAll('select.bowler-select')].map(sel => {
+      const tr = sel.closest('tr');
+      return {
+        tr: tr,
+        team: sel.dataset.team,
+        blind: sel.value === 'BLIND',
+        bowler: parseInt(sel.value, 10) || null,
+        games: [1, 2, 3].map(g => tr.querySelector(`input[name$="_game${g}"]`)),
+      };
+    });
+  }
+
+  function startedGames(rs) {
+    return [0, 1, 2].map(g => rs.some(r => !r.blind && r.bowler && val(r.games[g]) !== null));
+  }
+
+  function rowHandicap(r) {
+    if (r.blind) return blindHcp;
+    if (!tonight.has(r.bowler)) return handicaps[r.bowler] || 0;
+    const scores = [...r.tr.querySelectorAll('input.score-input')].map(val).filter(v => v !== null);
+    if (!scores.length) return 0;
+    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+    return roundHalfEven((hcpBase - avg) * hcpFactor);
+  }
+
+  let prevStarted = null;
+
+  // fillBlinds: put the blind score into a game that has just started
+  function refresh(fillBlinds) {
+    const rs = rows();
+    const started = startedGames(rs);
+    if (fillBlinds && prevStarted) {
+      started.forEach((s, g) => {
+        if (!s || prevStarted[g]) return;
+        rs.forEach(r => {
+          if (r.blind && r.games[g] && r.games[g].value === '') r.games[g].value = blindScratch;
+        });
+      });
+    }
+    prevStarted = started;
+
+    const totals = {};
+    teamRows.forEach(tr => { totals[tr.dataset.liveTeam] = [0, 0, 0]; });
+    rs.forEach(r => {
+      if (!(r.team in totals) || (!r.blind && !r.bowler)) return;
+      const hcp = rowHandicap(r);
+      if (!r.blind && tonight.has(r.bowler)) {
+        const span = r.tr.querySelector('.hcp-display');
+        if (span) span.textContent = hcp;
+      }
+      const blank = r.games.every(inp => val(inp) === null);
+      r.games.forEach((inp, g) => {
+        if (!started[g]) return;
+        if (r.blind) {
+          // a blind row with no scores at all covers every game
+          if (val(inp) !== null || blank) totals[r.team][g] += blindScratch + hcp;
+        } else if (val(inp) !== null) {
+          totals[r.team][g] += val(inp) + hcp;
+        }
+      });
+    });
+
+    const series = {};
+    teamRows.forEach(tr => {
+      const t = totals[tr.dataset.liveTeam];
+      series[tr.dataset.liveTeam] = t.reduce((a, b) => a + b, 0);
+      [0, 1, 2].forEach(g => { tr.cells[g + 1].textContent = started[g] ? t[g] : '—'; });
+      tr.cells[4].textContent = started.some(Boolean) ? series[tr.dataset.liveTeam] : '—';
+    });
+
+    if (teamRows.length === 2) {
+      const [a, b] = teamRows;
+      const lead = (x, y) => x === y ? 'Tied'
+        : `${x > y ? a.dataset.liveName : b.dataset.liveName} by ${Math.abs(x - y)}`;
+      const ta = totals[a.dataset.liveTeam], tb = totals[b.dataset.liveTeam];
+      [0, 1, 2].forEach(g => { leadRow.cells[g + 1].textContent = started[g] ? lead(ta[g], tb[g]) : ''; });
+      leadRow.cells[4].textContent = started.some(Boolean)
+        ? lead(series[a.dataset.liveTeam], series[b.dataset.liveTeam]) : '';
+    }
+  }
+
+  document.addEventListener('input', e => {
+    if (e.target.classList && e.target.classList.contains('score-input')) refresh(true);
+  });
+  // Runs after the page's own change handler on the select, which fills a new blind row
+  document.addEventListener('change', e => {
+    if (e.target.classList && e.target.classList.contains('bowler-select')) refresh(false);
+  });
+  document.addEventListener('DOMContentLoaded', () => refresh(false));
+
+  return {
+    refresh: () => refresh(false),
+    started: g => startedGames(rows())[g - 1],
+  };
+})();
+</script>
