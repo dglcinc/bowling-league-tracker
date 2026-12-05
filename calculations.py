@@ -201,6 +201,20 @@ def entry_handicap(entry, season, season_id, week_num, entries_by_bowler=None):
     return calculate_handicap(entry.bowler_id, season_id, week_num, prior_entries)
 
 
+def handicap_from_tonight(bowler_id, season_id, for_week):
+    """
+    True when the bowler's handicap in for_week comes from that night's own
+    games: no prior-year handicap and fewer than six games before for_week.
+    The score entry pages use it to recompute that handicap as scores are typed.
+    """
+    roster = Roster.query.filter_by(bowler_id=bowler_id, season_id=season_id).first()
+    if not roster or (roster.prior_handicap or 0) > 0:
+        return False
+    prior_games = sum(e.game_count for e in get_bowler_entries(bowler_id, season_id)
+                      if e.week_num < for_week)
+    return prior_games < 6
+
+
 def entry_game_slots(entry, season):
     """
     Returns [game1, game2, game3] scratch scores for team game totals, each
@@ -370,7 +384,8 @@ def score_matchup(season_id, week_num, matchup_num):
     Returns dict: {team_id: points, ...} plus details.
 
     For regular weeks: 1 pt per game (higher hcp total wins) + 1 pt series.
-    A tied game or a tied series splits its point, 0.5 to each team.
+    A tied game or a tied series splits its point, 0.5 to each team. A game
+    with no pins on either side has not been bowled and awards nothing.
     For position nights: aggregation happens at a higher level (score_position_night).
     Forfeit: if one team has 0 bowlers, present team gets all 4 points.
     """
@@ -445,7 +460,7 @@ def score_matchup(season_id, week_num, matchup_num):
             t1_pts += 1
         elif t2_g > t1_g:
             t2_pts += 1
-        else:
+        elif t1_g > 0:   # 0-0 is a game not yet bowled, which awards nothing
             t1_pts += 0.5
             t2_pts += 0.5
         game_detail.append({'team1_total': t1_g, 'team2_total': t2_g})
@@ -457,7 +472,7 @@ def score_matchup(season_id, week_num, matchup_num):
         t1_pts += 1
     elif t2_series > t1_series:
         t2_pts += 1
-    else:
+    elif t1_series > 0:
         t1_pts += 0.5
         t2_pts += 0.5
 
@@ -655,7 +670,7 @@ def score_position_night(season_id, week_num):
                 t1_pts += 2
             elif agg_t2[g] > agg_t1[g]:
                 t2_pts += 2
-            else:
+            elif agg_t1[g] > 0:   # 0-0 is a game not yet bowled
                 t1_pts += 1
                 t2_pts += 1
 
@@ -665,7 +680,7 @@ def score_position_night(season_id, week_num):
             t1_pts += 2
         elif t2_series > t1_series:
             t2_pts += 2
-        else:
+        elif t1_series > 0:
             t1_pts += 1
             t2_pts += 1
 

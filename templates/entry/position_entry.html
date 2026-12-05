@@ -113,6 +113,8 @@
 </div>
 {% endfor %}
 
+{% include "entry/_live_totals.html" %}
+
 <div class="d-flex gap-2 mt-2">
   <button type="submit" class="btn btn-primary">Save Scores & Calculate Points</button>
   <a href="{{ url_for('entry.week_entry', season_id=season.id, week_num=week.week_num) }}"
@@ -141,6 +143,7 @@ const handicaps = {
 
 function removeRow(btn) {
   btn.closest('tr').remove();
+  liveTotals.refresh();
 }
 
 function addRow(mnum, teamNum) {
@@ -183,7 +186,7 @@ function onBowlerChange(e) {
     if (span) span.textContent = blindHcp;
     [1, 2, 3].forEach(g => {
       const inp = tr.querySelector(`input[name$="_game${g}"]`);
-      if (inp && !inp.value) inp.value = blindScratch;
+      if (inp && !inp.value && liveTotals.started(g)) inp.value = blindScratch;
     });
   } else {
     tr.classList.remove('blind-row');
