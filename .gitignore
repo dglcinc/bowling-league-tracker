@@ -8,7 +8,8 @@ data/
 snapshots/
 .DS_Store
 DEPLOYMENT.md
-.claude/
+.claude/*
+!.claude/rules/
 PLAN.md
 ralph.sh
 ralph-finish.sh
