@@ -111,10 +111,18 @@ def new_season():
     return render_template('admin/new_season.html')
 
 
-@admin_bp.route('/seasons/<int:season_id>')
+@admin_bp.route('/seasons/<int:season_id>', methods=['GET', 'POST'])
 def season_detail(season_id):
     from types import SimpleNamespace
     season = Season.query.get_or_404(season_id)
+    # Cancel on the ad-hoc email review page posts the draft back here, and
+    # the Send Email modal reopens holding it. Any other POST is a plain view.
+    email_draft = None
+    if request.method == 'POST':
+        if request.form.get('back_to_compose') != '1':
+            return redirect(request.full_path.rstrip('?'))
+        _discard_attachments(request.form.get('attach_token', ''))
+        email_draft = _email_draft_from_form(request.form)
     teams = Team.query.filter_by(season_id=season_id).order_by(Team.number).all()
     roster_filter = request.args.get('roster_filter', 'active')
     team_filter = request.args.get('team', type=int)
@@ -207,7 +215,32 @@ def season_detail(season_id):
                            graph_configured=graph_configured,
                            avg_leaders_json=avg_leaders_json,
                            db_min_games=_db_settings.prizes_min_games if _db_settings.prizes_min_games is not None else 9,
-                           db_top10=bool(_db_settings.prizes_top10))
+                           db_top10=bool(_db_settings.prizes_top10),
+                           email_draft=email_draft)
+
+
+# The Send Email modal's choices, carried through the review page as hidden
+# fields so Cancel there can reopen the modal as the editor left it.
+_EMAIL_DRAFT_KEYS = ('recipient_mode', 'team_id', 'ha_min_games', 'ha_top10',
+                     'bcc_recipients', 'attach_roster')
+
+
+def _email_draft_hidden_fields(form):
+    fields = {k: form.get(k, '') for k in _EMAIL_DRAFT_KEYS}
+    fields['draft_bowler_ids'] = ','.join(
+        str(i) for i in form.getlist('bowler_ids', type=int))
+    return fields
+
+
+def _email_draft_from_form(form):
+    """The modal's state from a review-page Cancel: subject and body as edited
+    on the review page, the recipient choices as made in the modal."""
+    draft = {k: form.get(k, '') for k in _EMAIL_DRAFT_KEYS}
+    draft['subject'] = form.get('subject', '')
+    draft['body'] = form.get('body', '')
+    draft['bowler_ids'] = [int(i) for i in form.get('draft_bowler_ids', '').split(',')
+                           if i.strip().isdigit()]
+    return draft
 
 
 @admin_bp.route('/seasons/<int:season_id>/send-magic-links', methods=['POST'])
@@ -261,11 +294,12 @@ def send_email(season_id):
     body_text = request.form.get('body', '').strip()
     send_confirmed = request.form.get('send_confirmed') == '1'
 
+    # The season page as the modal was opened on it, filters included.
+    season_url = _safe_next(season_id)
     if not subject or not body_text:
         flash('Subject and body are required.', 'warning')
-        return redirect(url_for('admin.season_detail', season_id=season_id))
+        return redirect(season_url)
 
-    season_url = url_for('admin.season_detail', season_id=season_id)
     if send_confirmed:
         def build_attachments():
             if request.form.get('attach_roster') != '1':
@@ -283,7 +317,7 @@ def send_email(season_id):
     if upload_bytes > ATTACH_MAX_TOTAL:
         flash(f'Attachments total {_fmt_size(upload_bytes)}; the limit is '
               f'{_fmt_size(ATTACH_MAX_TOTAL)} per email.', 'danger')
-        return redirect(url_for('admin.season_detail', season_id=season_id))
+        return redirect(season_url)
 
     # Optionally append banquet attendance block to the body before review.
     if request.form.get('include_banquet') == '1':
@@ -345,7 +379,7 @@ def send_email(season_id):
 
     if not bcc_emails and not to_emails:
         flash('No recipients with email addresses found.', 'warning')
-        return redirect(url_for('admin.season_detail', season_id=season_id))
+        return redirect(season_url)
 
     # Checkbox: BCC all recipients (default). When unchecked, recipients move
     # to the CC line so the group thread is visible; captains stay in TO.
@@ -360,7 +394,9 @@ def send_email(season_id):
                          uploads=uploads,
                          missing_captains=missing_captains,
                          no_email_bowlers=no_email_bowlers,
-                         hidden_fields={'attach_roster': '1'} if attach_roster else {},
+                         cancel_url=season_url, cancel_to_compose=True,
+                         hidden_fields={**_email_draft_hidden_fields(request.form),
+                                        'next': _next_arg()},
                          generated_attachments=[{
                              'name': f'{season.name} Roster.pdf',
                              'note': 'active bowlers by team, alphabetical, with emails',
@@ -2063,7 +2099,7 @@ def email_compose(season_id, week_num):
                 action_url=compose_url, cancel_url=compose_url,
                 page_title=f'Review Weekly Email — Week {week_num}',
                 bcc_label='Players',
-                cancel_to_compose=True,
+                cancel_to_compose=True, body_rows=20,
                 hidden_fields={'bcc_scope': bcc_scope,
                                'attach_pdf': '1' if attach_pdf else '0',
                                'include_banquet': '1' if include_banquet else '0',
