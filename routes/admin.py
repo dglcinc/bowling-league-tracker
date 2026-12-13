@@ -111,13 +111,37 @@ def new_season():
     return render_template('admin/new_season.html')
 
 
-@admin_bp.route('/seasons/<int:season_id>')
+@admin_bp.route('/seasons/<int:season_id>', methods=['GET', 'POST'])
 def season_detail(season_id):
-    from types import SimpleNamespace
     season = Season.query.get_or_404(season_id)
+    # Cancel on the ad-hoc email review page posts the draft back here, and
+    # the Send Email modal reopens holding it. Any other POST is a plain view.
+    email_draft = None
+    if request.method == 'POST':
+        if request.form.get('back_to_compose') != '1':
+            return redirect(request.full_path.rstrip('?'))
+        email_draft = _email_draft(request.form,
+                                   _carry_uploads(request.form, request.files),
+                                   from_review=True)
+    return _season_page(season, email_draft)
+
+
+def _season_page(season, email_draft=None):
+    """The season manage page. `email_draft` reopens the Send Email modal
+    holding it. `send_email` renders this too when it refuses a draft, and
+    then the roster filters come from the form's `next` path."""
+    from types import SimpleNamespace
+    from urllib.parse import parse_qs, urlsplit
+    season_id = season.id
+    if request.endpoint == 'admin.season_detail':
+        page_path = request.full_path.rstrip('?')
+    else:
+        page_path = _safe_next(season_id)
+    page_args = {k: v[0] for k, v in parse_qs(urlsplit(page_path).query).items()}
     teams = Team.query.filter_by(season_id=season_id).order_by(Team.number).all()
-    roster_filter = request.args.get('roster_filter', 'active')
-    team_filter = request.args.get('team', type=int)
+    roster_filter = page_args.get('roster_filter', 'active')
+    team_filter = page_args.get('team', '')
+    team_filter = int(team_filter) if team_filter.isdigit() else None
     if team_filter not in {t.id for t in teams}:
         team_filter = None
     roster_q = (Roster.query
@@ -207,7 +231,70 @@ def season_detail(season_id):
                            graph_configured=graph_configured,
                            avg_leaders_json=avg_leaders_json,
                            db_min_games=_db_settings.prizes_min_games if _db_settings.prizes_min_games is not None else 9,
-                           db_top10=bool(_db_settings.prizes_top10))
+                           db_top10=bool(_db_settings.prizes_top10),
+                           email_draft=email_draft, page_path=page_path)
+
+
+# The Send Email modal's choices, carried through the review page as hidden
+# fields so Cancel there can reopen the modal as the editor left it.
+_EMAIL_DRAFT_KEYS = ('recipient_mode', 'team_id', 'ha_min_games', 'ha_top10',
+                     'bcc_recipients', 'attach_roster')
+
+
+def _draft_bowler_ids(form):
+    """Selected bowler ids from the modal (`bowler_ids`) or, on the review
+    page, from the hidden field that carries them (`draft_bowler_ids`)."""
+    if 'draft_bowler_ids' in form:
+        return sorted(int(i) for i in form['draft_bowler_ids'].split(',')
+                      if i.strip().isdigit())
+    return sorted(form.getlist('bowler_ids', type=int))
+
+
+def _email_draft_hidden_fields(form):
+    fields = {k: form.get(k, '') for k in _EMAIL_DRAFT_KEYS}
+    fields['draft_bowler_ids'] = ','.join(str(i) for i in _draft_bowler_ids(form))
+    return fields
+
+
+def _recipient_sig(form):
+    """Identifies the modal's recipient choices. Addresses edited on the
+    review page are reused only while these choices stay the same."""
+    return '|'.join([form.get('recipient_mode', 'selected'), form.get('team_id', ''),
+                     ','.join(str(i) for i in _draft_bowler_ids(form)),
+                     form.get('ha_min_games', ''), form.get('ha_top10', ''),
+                     form.get('bcc_recipients', '')])
+
+
+def _email_draft(form, uploads, *, from_review):
+    """What the Send Email modal reopens with.
+
+    From the review page (Cancel): the subject, body and addresses as edited
+    there, and the recipient choices as made in the modal. A banquet or
+    payment list is already in that body, so those two options stay unset.
+    From the modal itself (a draft `send_email` refused): the form as posted.
+    Either way the files ride along in a fresh stash.
+    """
+    draft = {k: form.get(k, '') for k in _EMAIL_DRAFT_KEYS}
+    draft.update(subject=form.get('subject', ''), body=form.get('body', ''),
+                 bowler_ids=_draft_bowler_ids(form), **_stash_for_compose(uploads))
+    if from_review:
+        to_list, cc_list, bcc_list = _recipient_lists(form)
+        draft.update(draft_to='\n'.join(to_list), draft_cc='\n'.join(cc_list),
+                     draft_bcc='\n'.join(bcc_list), draft_sig=_recipient_sig(form))
+    else:
+        for k in ('draft_to', 'draft_cc', 'draft_bcc', 'draft_sig',
+                  'include_banquet', 'include_payment_status'):
+            draft[k] = form.get(k, '')
+    return draft
+
+
+def _draft_recipients(form):
+    """(to, cc, bcc) as edited on an earlier review page, or None when there
+    is no such draft or the recipient choices have changed since."""
+    if not form.get('draft_sig') or form['draft_sig'] != _recipient_sig(form):
+        return None
+    return tuple([e.strip() for e in form.get(k, '').splitlines() if e.strip()]
+                 for k in ('draft_to', 'draft_cc', 'draft_bcc'))
 
 
 @admin_bp.route('/seasons/<int:season_id>/send-magic-links', methods=['POST'])
@@ -261,29 +348,46 @@ def send_email(season_id):
     body_text = request.form.get('body', '').strip()
     send_confirmed = request.form.get('send_confirmed') == '1'
 
-    if not subject or not body_text:
-        flash('Subject and body are required.', 'warning')
-        return redirect(url_for('admin.season_detail', season_id=season_id))
+    # The season page as the modal was opened on it, filters included.
+    season_url = _safe_next(season_id)
+    attach_roster = request.form.get('attach_roster') == '1'
+    review_ctx = dict(
+        cancel_url=season_url, cancel_to_compose=True,
+        hidden_fields={**_email_draft_hidden_fields(request.form), 'next': _next_arg()},
+        generated_attachments=[{
+            'name': f'{season.name} Roster.pdf',
+            'note': 'active bowlers by team, alphabetical, with emails',
+            'url': url_for('admin.roster_report', season_id=season.id, format='pdf'),
+        }] if attach_roster else [])
 
-    season_url = url_for('admin.season_detail', season_id=season_id)
     if send_confirmed:
         def build_attachments():
-            if request.form.get('attach_roster') != '1':
+            if not attach_roster:
                 return []
             return [(f'{season.name} Roster.pdf', 'application/pdf',
                      _generate_roster_pdf(season_id))]
-        return _send_reviewed_email(ok_url=season_url, build_attachments=build_attachments)
+        return _send_reviewed_email(season, ok_url=season_url, review_ctx=review_ctx,
+                                    build_attachments=build_attachments)
 
     # First POST — resolve recipients based on mode, then render review page.
     recipient_mode = request.form.get('recipient_mode', 'selected')
 
-    # Uploaded attachments are held on disk until the confirmed send.
-    uploads = _read_uploads(request.files.getlist('attachments'))
+    # Attachments are held on disk until the confirmed send: files kept from
+    # an earlier pass through the review page, plus new uploads.
+    uploads = _carry_uploads(request.form, request.files)
+
+    def back_to_modal(message, category='warning'):
+        """Refuse the draft and reopen the modal holding it."""
+        flash(message, category)
+        return _season_page(season, _email_draft(request.form, uploads, from_review=False))
+
+    if not subject or not body_text:
+        return back_to_modal('Subject and body are required.')
     upload_bytes = sum(len(d) for _n, _c, d in uploads)
     if upload_bytes > ATTACH_MAX_TOTAL:
-        flash(f'Attachments total {_fmt_size(upload_bytes)}; the limit is '
-              f'{_fmt_size(ATTACH_MAX_TOTAL)} per email.', 'danger')
-        return redirect(url_for('admin.season_detail', season_id=season_id))
+        return back_to_modal(f'Attachments total {_fmt_size(upload_bytes)}; the limit is '
+                             f'{_fmt_size(ATTACH_MAX_TOTAL)} per email. Untick a file '
+                             f'and try again.', 'danger')
 
     # Optionally append banquet attendance block to the body before review.
     if request.form.get('include_banquet') == '1':
@@ -343,10 +447,6 @@ def send_email(season_id):
     to_emails = [e for _t, _b, e in captain_info if e]
     missing_captains = [t for t, _b, e in captain_info if not e]
 
-    if not bcc_emails and not to_emails:
-        flash('No recipients with email addresses found.', 'warning')
-        return redirect(url_for('admin.season_detail', season_id=season_id))
-
     # Checkbox: BCC all recipients (default). When unchecked, recipients move
     # to the CC line so the group thread is visible; captains stay in TO.
     cc_emails = []
@@ -354,18 +454,20 @@ def send_email(season_id):
         cc_emails = bcc_emails
         bcc_emails = []
 
-    attach_roster = request.form.get('attach_roster') == '1'
+    # Addresses edited on an earlier pass through the review page stand while
+    # the recipient choices in the modal are unchanged.
+    edited = _draft_recipients(request.form)
+    if edited:
+        to_emails, cc_emails, bcc_emails = edited
+
+    if not (to_emails or cc_emails or bcc_emails):
+        return back_to_modal('No recipients with email addresses found.')
+
     return _review_email(season, subject=subject, body_text=body_text,
                          to_emails=to_emails, cc_emails=cc_emails, bcc_emails=bcc_emails,
                          uploads=uploads,
                          missing_captains=missing_captains,
-                         no_email_bowlers=no_email_bowlers,
-                         hidden_fields={'attach_roster': '1'} if attach_roster else {},
-                         generated_attachments=[{
-                             'name': f'{season.name} Roster.pdf',
-                             'note': 'active bowlers by team, alphabetical, with emails',
-                             'url': url_for('admin.roster_report', season_id=season.id, format='pdf'),
-                         }] if attach_roster else [])
+                         no_email_bowlers=no_email_bowlers, **review_ctx)
 
 
 @admin_bp.route('/viewer-access', methods=['GET', 'POST'])
@@ -778,17 +880,21 @@ def payment_status_email(season_id, kind):
     season = Season.query.get_or_404(season_id)
     report_url = url_for('admin.payment_status_report', season_id=season_id, kind=kind)
 
-    if request.method == 'POST' and request.form.get('send_confirmed') == '1':
-        return _send_reviewed_email(
-            ok_url=report_url,
-            fail_url=url_for('admin.payment_status_email', season_id=season_id, kind=kind),
-            label='Payment status')
-
     ctx = _payment_status_context(season_id, kind)
     if ctx is None:
         flash('No banquet configured for this season.' if kind == 'banquet'
               else 'Unknown payment status report.', 'warning')
         return redirect(url_for('admin.season_detail', season_id=season_id))
+    review_ctx = dict(
+        action_url=url_for('admin.payment_status_email', season_id=season_id, kind=kind),
+        cancel_url=report_url,
+        page_title=f"{ctx['label']} — Payment Status Email",
+        bcc_label='Bowlers still owing' if kind == 'dues' else 'Unpaid or no response')
+
+    if request.method == 'POST' and request.form.get('send_confirmed') == '1':
+        return _send_reviewed_email(season, ok_url=report_url, review_ctx=review_ctx,
+                                    label='Payment status')
+
     settings = db.session.get(LeagueSettings, 1)
     league_name = settings.league_name if settings else 'League'
     subject = f"{league_name} — {ctx['label']}: payment status"
@@ -825,11 +931,7 @@ def payment_status_email(season_id, kind):
     return _review_email(season, subject=subject, body_text=body_text,
                          to_emails=to_emails, bcc_emails=bcc_emails,
                          missing_captains=missing_captains,
-                         no_email_bowlers=no_email_bowlers,
-                         action_url=url_for('admin.payment_status_email', season_id=season_id, kind=kind),
-                         cancel_url=report_url,
-                         page_title=f"{ctx['label']} — Payment Status Email",
-                         bcc_label='Bowlers still owing' if kind == 'dues' else 'Unpaid or no response')
+                         no_email_bowlers=no_email_bowlers, **review_ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -942,6 +1044,36 @@ def _discard_attachments(token):
             shutil.rmtree(_attach_root() / name, ignore_errors=True)
 
 
+def _kept_attachments(items, form):
+    """`items` less the files the editor unticked in a kept-attachments list."""
+    if form.get('keep_attach_listed') != '1':
+        return items
+    keep = set(form.getlist('keep_attach'))
+    return [it for i, it in enumerate(items) if str(i) in keep]
+
+
+def _carry_uploads(form, files):
+    """Every file the form holds, as (name, ctype, bytes): the stash under
+    its `attach_token` (less any unticked) plus new uploads. The old stash
+    is discarded; the caller stashes the result again for the next page."""
+    token = form.get('attach_token', '')
+    kept = _kept_attachments(_stashed_attachments(token), form)
+    _discard_attachments(token)
+    return ([(it['name'], it['ctype'], it['data']) for it in kept]
+            + _read_uploads(files.getlist('attachments')))
+
+
+def _attach_files(uploads):
+    return [{'name': n, 'size': _fmt_size(len(d))} for n, _c, d in uploads]
+
+
+def _stash_for_compose(uploads):
+    """Hold `uploads` for a compose form: {'attach_token', 'attach_files'}."""
+    uploads = list(uploads)
+    return {'attach_token': _stash_attachments(uploads) if uploads else '',
+            'attach_files': _attach_files(uploads)}
+
+
 def _fmt_size(n):
     return f'{n / 1024:.0f} KB' if n < 1024 * 1024 else f'{n / 1024 / 1024:.1f} MB'
 
@@ -991,69 +1123,76 @@ def _review_email(season, *, subject, body_text, to_emails, bcc_emails,
                            to_emails=list(to_emails), cc_emails=list(cc_emails),
                            bcc_emails=list(bcc_emails),
                            attach_token=_stash_attachments(uploads),
-                           attach_files=[{'name': n, 'size': _fmt_size(len(d))}
-                                         for n, _c, d in uploads],
+                           attach_files=_attach_files(uploads),
                            **ctx)
 
 
-def _send_reviewed_email(*, ok_url, fail_url=None, label='Email',
+def _send_reviewed_email(season, *, ok_url, review_ctx=None, label='Email',
                          html_body_fn=None, build_attachments=None):
     """The confirmed step shared by every review page.
 
     Reads what the editor left in the review form, claims the one-shot
     token (a duplicate submit flashes and does not send), builds the
     attachments, sends once through Graph, and redirects to `ok_url`.
-    Validation and attachment failures redirect to `fail_url`.
+
+    When anything stops the send (a missing field, an attachment that fails
+    to build, files over the limit, a Graph error) the review page renders
+    again holding the subject, body, recipients and files as submitted,
+    under a fresh token. `review_ctx` is the template context the route
+    gave `_review_email` the first time.
 
     `html_body_fn(body_text)` renders the body (default: escaped
     paragraphs). `build_attachments()` returns [(name, ctype, bytes)] for
     server-generated files; if it raises, nothing is sent. Files stashed at
     compose time and any added on the review page are merged in after it.
     """
-    fail_url = fail_url or ok_url
     subject = request.form.get('subject', '').strip()
     body_text = request.form.get('body', '').strip()
     to_list, cc_list, bcc_list = _recipient_lists(request.form)
-    if not subject or not body_text:
-        flash('Subject and body are required.', 'warning')
-        return redirect(fail_url)
-    if not to_list and not bcc_list:
-        flash('No recipients — set at least one TO or BCC address.', 'warning')
-        return redirect(fail_url)
 
     token = request.form.get('attach_token', '')
     stashed = _claim_attachments(token)
     if stashed is None:
         flash(DUPLICATE_SEND_MSG, 'info')
         return redirect(ok_url)
+    uploads = ([(it['name'], it['ctype'], it['data'])
+                for it in _kept_attachments(stashed, request.form)]
+               + _read_uploads(request.files.getlist('attachments')))
+    _discard_attachments(token)
+
+    def review_again(message, category='danger'):
+        flash(message, category)
+        return _review_email(season, subject=subject, body_text=body_text,
+                             to_emails=to_list, cc_emails=cc_list, bcc_emails=bcc_list,
+                             uploads=uploads, **(review_ctx or {}))
+
+    if not subject or not body_text:
+        return review_again('Subject and body are required.', 'warning')
+    if not to_list and not bcc_list:
+        return review_again('No recipients — set at least one TO or BCC address.', 'warning')
 
     try:
         attachments = list(build_attachments()) if build_attachments else []
     except Exception as exc:
-        _discard_attachments(token)
-        flash(f'Attachment failed — email not sent: {exc}', 'danger')
-        return redirect(fail_url)
-    attachments += [(it['name'], it['ctype'], it['data']) for it in stashed]
-    attachments += _read_uploads(request.files.getlist('attachments'))
+        return review_again(f'Attachment failed — email not sent: {exc}')
+    attachments += uploads
     total_bytes = sum(len(d) for _n, _c, d in attachments)
     if total_bytes > ATTACH_MAX_TOTAL:
-        _discard_attachments(token)
-        flash(f'Attachments total {_fmt_size(total_bytes)}; the limit is '
-              f'{_fmt_size(ATTACH_MAX_TOTAL)} per email. Email not sent.', 'danger')
-        return redirect(fail_url)
+        return review_again(f'Attachments total {_fmt_size(total_bytes)}; the limit is '
+                            f'{_fmt_size(ATTACH_MAX_TOTAL)} per email. Email not sent. '
+                            f'Untick a file below and send again.')
 
     html_body = _with_footer((html_body_fn or _paragraph_html)(body_text))
     try:
         _send_via_graph(current_app.config, subject, html_body,
                         to_list, bcc_list, cc_list=cc_list, attachments=attachments)
-        total = len(to_list) + len(cc_list) + len(bcc_list)
-        attached = (f' with {len(attachments)} attachment'
-                    f'{"s" if len(attachments) != 1 else ""}') if attachments else ''
-        flash(f'{label} sent ({len(to_list)} TO, {len(cc_list)} CC, '
-              f'{len(bcc_list)} BCC — {total} total){attached}.', 'success')
     except Exception as exc:
-        flash(f'Email failed: {exc}', 'danger')
-    _discard_attachments(token)
+        return review_again(f'Email failed, nothing was sent: {exc}')
+    total = len(to_list) + len(cc_list) + len(bcc_list)
+    attached = (f' with {len(attachments)} attachment'
+                f'{"s" if len(attachments) != 1 else ""}') if attachments else ''
+    flash(f'{label} sent ({len(to_list)} TO, {len(cc_list)} CC, '
+          f'{len(bcc_list)} BCC — {total} total){attached}.', 'success')
     return redirect(ok_url)
 
 
@@ -1164,11 +1303,15 @@ def payment_email(season_id):
     """
     season = Season.query.get_or_404(season_id)
 
+    report_url = url_for('admin.payments_report', season_id=season_id)
+    review_ctx = dict(action_url=url_for('admin.payment_email', season_id=season_id),
+                      cancel_url=report_url,
+                      page_title='Payment Report Email',
+                      bcc_label='Unpaid bowlers')
+
     if request.method == 'POST' and request.form.get('send_confirmed') == '1':
-        return _send_reviewed_email(
-            ok_url=url_for('admin.payments_report', season_id=season_id),
-            fail_url=url_for('admin.payment_email', season_id=season_id),
-            label='Payment report')
+        return _send_reviewed_email(season, ok_url=report_url, review_ctx=review_ctx,
+                                    label='Payment report')
 
     summary = _dues_summary(season_id)
     settings = db.session.get(LeagueSettings, 1)
@@ -1189,11 +1332,7 @@ def payment_email(season_id):
     return _review_email(season, subject=subject, body_text=body_text,
                          to_emails=to_emails, bcc_emails=bcc_emails,
                          missing_captains=missing_captains,
-                         no_email_bowlers=no_email_bowlers,
-                         action_url=url_for('admin.payment_email', season_id=season_id),
-                         cancel_url=url_for('admin.payments_report', season_id=season_id),
-                         page_title='Payment Report Email',
-                         bcc_label='Unpaid bowlers')
+                         no_email_bowlers=no_email_bowlers, **review_ctx)
 
 
 @admin_bp.route('/seasons/<int:season_id>/roster/<int:roster_id>/edit', methods=['GET', 'POST'])
@@ -1957,12 +2096,22 @@ def email_compose(season_id, week_num):
                                        _week_team_points(season_id, week_num)),
         'include_banquet': False,
         'attach_pdf': True,
+        'attach_token': '', 'attach_files': [],
+        'draft_bcc': '', 'draft_sig': '',
     }
 
+    def bcc_sig():
+        """Identifies the BCC choice; a BCC list edited on the review page
+        is reused only while it stays the same."""
+        f = request.form
+        return '|'.join([f.get('bcc_scope', 'all'), str(f.get('pdf_min_games', '')),
+                         '1' if f.get('pdf_top10') == '1' else '0'])
+
     if request.method == 'POST' and request.form.get('back_to_compose') == '1':
-        _discard_attachments(request.form.get('attach_token', ''))
-        to_list, cc_list, _bcc = _recipient_lists(request.form)
+        to_list, cc_list, bcc_edited = _recipient_lists(request.form)
+        form_vals.update(_stash_for_compose(_carry_uploads(request.form, request.files)))
         form_vals.update({
+            'draft_bcc': '\n'.join(bcc_edited), 'draft_sig': bcc_sig(),
             'subject': request.form.get('subject', default_subject),
             'to_emails': ', '.join(to_list),
             'cc_emails': ', '.join(cc_list),
@@ -2005,8 +2154,24 @@ def email_compose(season_id, week_num):
                 return []
             return [(f'Week{week_num}_Standings.pdf', 'application/pdf', pdf_bytes)]
 
+        review_ctx = dict(
+            missing_captains=[t for t, _b, _e in missing_captains],
+            action_url=compose_url, cancel_url=compose_url,
+            page_title=f'Review Weekly Email — Week {week_num}',
+            bcc_label='Players',
+            cancel_to_compose=True, body_rows=20,
+            hidden_fields={'bcc_scope': request.form.get('bcc_scope', 'all'),
+                           'attach_pdf': '1' if attach_pdf else '0',
+                           'include_banquet': '1' if include_banquet else '0',
+                           'pdf_min_games': pdf_min_games,
+                           'pdf_top10': '1' if pdf_top10 else '0'},
+            generated_attachments=[{
+                'name': f'Week{week_num}_Standings.pdf',
+                'note': 'prizes and standings through this week',
+            }] if attach_pdf else [])
+
         if send_confirmed:
-            return _send_reviewed_email(ok_url=week_url, fail_url=compose_url,
+            return _send_reviewed_email(season, ok_url=week_url, review_ctx=review_ctx,
                                         label='Weekly email', html_body_fn=build_html,
                                         build_attachments=build_attachments)
 
@@ -2019,7 +2184,14 @@ def email_compose(season_id, week_num):
         form_vals.update({'subject': subject, 'to_emails': ', '.join(to_list),
                           'cc_emails': ', '.join(cc_list), 'bcc_scope': bcc_scope,
                           'body_text': body_text, 'include_banquet': include_banquet,
-                          'attach_pdf': attach_pdf})
+                          'attach_pdf': attach_pdf,
+                          'attach_token': request.form.get('attach_token', ''),
+                          'attach_files': [
+                              {'name': it['name'], 'size': _fmt_size(it['size'])}
+                              for it in _stashed_attachments(
+                                  request.form.get('attach_token', ''), with_data=False)],
+                          'draft_bcc': request.form.get('draft_bcc', ''),
+                          'draft_sig': request.form.get('draft_sig', '')})
 
         if test_only:
             sender = current_app.config.get('GRAPH_SENDER_EMAIL', '')
@@ -2056,23 +2228,16 @@ def email_compose(season_id, week_num):
             if thomson and thomson.email and thomson.email not in bcc_list:
                 bcc_list.append(thomson.email)
 
+            # A BCC list edited on an earlier pass through the review page
+            # stands while the BCC choice is unchanged.
+            if request.form.get('draft_sig') and request.form['draft_sig'] == bcc_sig():
+                bcc_list = [e.strip() for e in request.form.get('draft_bcc', '').splitlines()
+                            if e.strip()]
+
             return _review_email(
                 season, subject=subject, body_text=body_text,
                 to_emails=to_list, cc_emails=cc_list, bcc_emails=bcc_list,
-                missing_captains=[t for t, _b, _e in missing_captains],
-                action_url=compose_url, cancel_url=compose_url,
-                page_title=f'Review Weekly Email — Week {week_num}',
-                bcc_label='Players',
-                cancel_to_compose=True,
-                hidden_fields={'bcc_scope': bcc_scope,
-                               'attach_pdf': '1' if attach_pdf else '0',
-                               'include_banquet': '1' if include_banquet else '0',
-                               'pdf_min_games': pdf_min_games,
-                               'pdf_top10': '1' if pdf_top10 else '0'},
-                generated_attachments=[{
-                    'name': f'Week{week_num}_Standings.pdf',
-                    'note': 'prizes and standings through this week',
-                }] if attach_pdf else [])
+                uploads=_carry_uploads(request.form, request.files), **review_ctx)
 
     graph_configured = bool(current_app.config.get('GRAPH_CLIENT_ID'))
     return render_template('admin/email_compose.html',

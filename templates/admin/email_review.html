@@ -77,7 +77,7 @@
 
   <div class="mb-3">
     <label class="form-label fw-semibold">Body</label>
-    <textarea class="form-control" name="body" rows="{{ 20 if cancel_to_compose else 10 }}" required>{{ body_text }}</textarea>
+    <textarea class="form-control" name="body" rows="{{ body_rows | default(10) }}" required>{{ body_text }}</textarea>
     {% if body_note %}<div class="form-text">{{ body_note }}</div>{% endif %}
     <div class="form-text">The email ends with &ldquo;Don&rsquo;t forget to log into the app at https://mlb.dglc.com&rdquo;.</div>
   </div>
@@ -89,9 +89,7 @@
     <div>&#128206; {{ g.name }}{% if g.note %} &mdash; {{ g.note }}{% endif %}
       {% if g.url %}(<a href="{{ g.url }}" target="_blank">preview PDF</a>){% endif %}</div>
     {% endfor %}
-    {% for f in attach_files %}
-    <div>&#128206; {{ f.name }} <span class="text-muted small">({{ f.size }})</span></div>
-    {% endfor %}
+    {% with files = attach_files %}{% include 'admin/_kept_attachments.html' %}{% endwith %}
     {% if allow_attachments %}
     <input type="file" class="form-control form-control-sm mt-2" name="attachments" multiple>
     <div class="form-text">Add more files here if needed; {{ attach_limit }} total per email.</div>

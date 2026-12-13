@@ -152,6 +152,19 @@
         </div>
       </div>
 
+      {# Held from an earlier pass through the review page. #}
+      <input type="hidden" name="attach_token" value="{{ form_vals.attach_token }}">
+      <input type="hidden" name="draft_bcc" value="{{ form_vals.draft_bcc }}">
+      <input type="hidden" name="draft_sig" value="{{ form_vals.draft_sig }}">
+      {% if form_vals.attach_files %}
+      <div class="mb-3">
+        <label class="form-label fw-bold">Attachments added on the review page</label>
+        {% with files = form_vals.attach_files %}{% include 'admin/_kept_attachments.html' %}{% endwith %}
+      </div>
+      {% endif %}
+      {% if form_vals.draft_sig %}
+      <div class="form-text mb-2">The BCC list as edited on the review page is kept unless you change the BCC choice or the PDF filter.</div>
+      {% endif %}
       <input type="hidden" name="test_only" value="0" id="testOnlyFlag">
       <div class="d-flex gap-2">
         <button type="submit" class="btn btn-primary" {{ 'disabled' if not mail_configured }}>
