@@ -49,7 +49,7 @@
 
 <form method="post" action="{{ url_for('admin.mobile_payment_display', season_id=season.id) }}"
       class="d-flex align-items-center gap-3 mb-4 flex-wrap">
-  <input type="hidden" name="next" value="{{ request.full_path }}">
+  <input type="hidden" name="next" value="{{ page_path }}">
   <span class="fw-semibold small">Mobile home page shows payment status for:</span>
   <div class="form-check form-check-inline mb-0">
     <input class="form-check-input" type="checkbox" name="mobile_show_dues" id="mobileShowDues" value="1"
@@ -92,7 +92,7 @@
 
 <form method="post" action="{{ url_for('admin.send_magic_links', season_id=season.id) }}" id="rosterForm">
 {# Roster actions redirect here so the Active/All and team filters survive an edit. #}
-<input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+<input type="hidden" name="next" value="{{ page_path }}">
 <div class="mb-2 d-flex align-items-center gap-2 flex-wrap">
   <button type="button" class="btn btn-sm btn-outline-primary" onclick="openInviteConfirm()">
     Send Invite to Selected
@@ -144,7 +144,7 @@
       <td>{{ r.team.name if r.team else '' }}</td>
       <td>
         {% if r.bowler.email %}
-          <a href="{{ url_for('admin.edit_bowler', bowler_id=r.bowler_id, season_id=season.id, next=request.full_path.rstrip('?')) }}"
+          <a href="{{ url_for('admin.edit_bowler', bowler_id=r.bowler_id, season_id=season.id, next=page_path) }}"
              class="text-decoration-none font-monospace" style="font-size:0.75rem">{{ r.bowler.email }}</a>
           {% set acct = access_map.get(r.bowler_id) %}
           {% if acct %}
@@ -156,7 +156,7 @@
           <br><span class="text-muted" style="font-size:0.7rem">— no access yet</span>
           {% endif %}
         {% else %}
-          <a href="{{ url_for('admin.edit_bowler', bowler_id=r.bowler_id, season_id=season.id, next=request.full_path.rstrip('?')) }}"
+          <a href="{{ url_for('admin.edit_bowler', bowler_id=r.bowler_id, season_id=season.id, next=page_path) }}"
              class="text-muted" style="font-size:0.8rem">— add email</a>
         {% endif %}
       </td>
@@ -191,10 +191,10 @@
         {% endif %}
       </td>
       <td>
-        <a href="{{ url_for('admin.edit_bowler', bowler_id=r.bowler_id, season_id=season.id, next=request.full_path.rstrip('?')) }}"
+        <a href="{{ url_for('admin.edit_bowler', bowler_id=r.bowler_id, season_id=season.id, next=page_path) }}"
            class="btn btn-sm btn-outline-secondary">Edit Bowler</a>
         {% if r.id %}
-        <a href="{{ url_for('admin.edit_roster', season_id=season.id, roster_id=r.id, next=request.full_path.rstrip('?')) }}"
+        <a href="{{ url_for('admin.edit_roster', season_id=season.id, roster_id=r.id, next=page_path) }}"
            class="btn btn-sm btn-outline-secondary">Edit Roster</a>
         {# formaction, not a nested <form>: the table sits inside #rosterForm and
            browsers drop a nested form tag, which sent this row's toggle to the
@@ -205,7 +205,7 @@
           {{ 'Deactivate' if r.active else 'Activate' }}
         </button>
         {% else %}
-        <a href="{{ url_for('admin.add_bowler', season_id=season.id, bowler_id=r.bowler_id, next=request.full_path.rstrip('?')) }}"
+        <a href="{{ url_for('admin.add_bowler', season_id=season.id, bowler_id=r.bowler_id, next=page_path) }}"
            class="btn btn-sm btn-outline-primary">Add to Roster</a>
         {% endif %}
       </td>
@@ -415,7 +415,13 @@
         {# email_draft is set when Cancel on the review page posts the draft back. #}
         {% set d = email_draft or {} %}
         {% set d_mode = d.recipient_mode or 'selected' %}
-        <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+        {# Held from an earlier pass through the review page. #}
+        <input type="hidden" name="attach_token" value="{{ d.attach_token or '' }}">
+        <input type="hidden" name="draft_to" value="{{ d.draft_to or '' }}">
+        <input type="hidden" name="draft_cc" value="{{ d.draft_cc or '' }}">
+        <input type="hidden" name="draft_bcc" value="{{ d.draft_bcc or '' }}">
+        <input type="hidden" name="draft_sig" value="{{ d.draft_sig or '' }}">
+        <input type="hidden" name="next" value="{{ page_path }}">
         <div class="modal-header">
           <h5 class="modal-title" id="emailModalLabel">Send Email</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -473,6 +479,9 @@
               Email will be sent <strong>TO team captains</strong> with
               <strong>recipients in BCC</strong>. You'll review TO/CC/BCC and the body on the next screen before sending.
             </div>
+            {% if d.draft_sig %}
+            <div class="form-text small mt-1">The addresses as edited on the review page are kept unless you change the recipient choices here.</div>
+            {% endif %}
             <div class="form-check mt-2">
               <input class="form-check-input" type="checkbox" name="bcc_recipients" id="bccRecipients" value="1" {{ 'checked' if (not email_draft or d.bcc_recipients == '1') else '' }}>
               <label class="form-check-label" for="bccRecipients">
@@ -480,7 +489,7 @@
               </label>
             </div>
             <div class="form-check mt-2">
-              <input class="form-check-input" type="checkbox" name="include_banquet" id="includeBanquet" value="1">
+              <input class="form-check-input" type="checkbox" name="include_banquet" id="includeBanquet" value="1" {{ 'checked' if d.include_banquet == '1' else '' }}>
               <label class="form-check-label" for="includeBanquet">
                 Include banquet attendance list (appended to the body for editing on the review page)
               </label>
@@ -489,8 +498,8 @@
               <label class="form-check-label small" for="includePaymentStatus">Append payment status list (team, name, paid):</label>
               <select class="form-select form-select-sm" style="width:auto" name="include_payment_status" id="includePaymentStatus">
                 <option value="">None</option>
-                <option value="dues">Season dues</option>
-                <option value="banquet">Banquet RSVP &amp; payment</option>
+                <option value="dues" {{ 'selected' if d.include_payment_status == 'dues' else '' }}>Season dues</option>
+                <option value="banquet" {{ 'selected' if d.include_payment_status == 'banquet' else '' }}>Banquet RSVP &amp; payment</option>
               </select>
             </div>
             <div class="form-check mt-2">
@@ -510,12 +519,13 @@
           <div class="mb-3">
             <label for="emailBody" class="form-label fw-semibold">Message</label>
             <textarea class="form-control" id="emailBody" name="body" rows="8" required>{{ d.body or '' }}</textarea>
-            {% if email_draft %}
-            <div class="form-text">Restored from the review page. A banquet or payment list added there is already in the message, and files attached there must be chosen again.</div>
+            {% if d.draft_sig %}
+            <div class="form-text">Restored from the review page. A banquet or payment list added there is already in the message.</div>
             {% endif %}
           </div>
           <div class="mb-3">
             <label for="emailAttachments" class="form-label fw-semibold">Attachments</label>
+            {% with files = d.attach_files %}{% include 'admin/_kept_attachments.html' %}{% endwith %}
             <input type="file" class="form-control form-control-sm" id="emailAttachments" name="attachments" multiple>
             <div class="form-text">Optional. One or more files, {{ attach_limit }} total per email. You can add more on the review page.</div>
           </div>

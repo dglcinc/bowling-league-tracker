@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -- Copyright David Lewis #}
+{# Files already held on the server for this email, each with a keep checkbox.
+   Needs `files` (a list of {name, size}); the form carries `attach_token`. #}
+{% for f in files or [] %}
+<div class="form-check">
+  <input class="form-check-input" type="checkbox" name="keep_attach" value="{{ loop.index0 }}"
+         id="keepAttach{{ loop.index0 }}" checked>
+  <label class="form-check-label" for="keepAttach{{ loop.index0 }}">
+    &#128206; {{ f.name }} <span class="text-muted small">({{ f.size }})</span>
+  </label>
+</div>
+{% endfor %}
+{% if files %}
+<input type="hidden" name="keep_attach_listed" value="1">
+<div class="form-text">Untick a file to leave it off the email.</div>
+{% endif %}
