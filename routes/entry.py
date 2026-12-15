@@ -8,10 +8,10 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from models import (db, Season, Week, ScheduleEntry, MatchupEntry,
                     TeamPoints, Roster, Bowler, TournamentEntry, Team,
                     BanquetConfig, BanquetAttendee, EXTRA_MATCHUP_NUM)
-from calculations import (score_matchup, score_position_sheets, calculate_handicap,
+from calculations import (score_matchup, score_position_night, calculate_handicap,
                           handicap_from_tonight,
                           get_weekly_prizes, get_team_standings, get_matchup_breakdown,
-                          get_bowler_stats,
+                          get_position_night_breakdown, get_bowler_stats,
                           get_hr_qualifiers, get_hr_past_champions,
                           entry_handicap, entry_total_wood, get_bowler_entries_bulk,
                           auto_assign_position_night)
@@ -108,12 +108,17 @@ def week_entry(season_id, week_num):
 
     # Per-matchup game breakdown for display
     breakdown_by_matchup = {}
-    for sched in matchups:
-        # a position night scores each sheet on its own, at double value
-        bd = get_matchup_breakdown(season_id, week_num, sched.matchup_num,
-                                   game_points=2 if week.is_position_night else 1)
-        if bd:
-            breakdown_by_matchup[sched.matchup_num] = bd
+    breakdown_by_pairing = {}
+    if week.is_position_night:
+        for pnum in [1, 2]:
+            bd = get_position_night_breakdown(season_id, week_num, pnum)
+            if bd:
+                breakdown_by_pairing[pnum] = bd
+    else:
+        for sched in matchups:
+            bd = get_matchup_breakdown(season_id, week_num, sched.matchup_num)
+            if bd:
+                breakdown_by_matchup[sched.matchup_num] = bd
 
     # Prev / next week navigation
     all_week_nums = [w.week_num for w in
@@ -170,6 +175,7 @@ def week_entry(season_id, week_num):
                            weekly_team_pts=weekly_team_pts,
                            pts_by_matchup=pts_by_matchup,
                            breakdown_by_matchup=breakdown_by_matchup,
+                           breakdown_by_pairing=breakdown_by_pairing,
                            prev_week_num=prev_week_num,
                            next_week_num=next_week_num,
                            tournament_labels=season.tournament_labels,
@@ -332,7 +338,18 @@ def matchup_entry(season_id, week_num, matchup_num):
 
         # Calculate and save points
         if week.is_position_night:
-            _save_position_points(season_id, week_num)
+            # Calculate first, then atomically replace — avoids an empty-points window
+            # if score_position_night raises. Points are per-week for position nights
+            # (all matchups together), so any save replaces the full set.
+            pts = score_position_night(season_id, week_num)
+            TeamPoints.query.filter_by(season_id=season_id, week_num=week_num).delete()
+            for team_id, points in pts.items():
+                tp = TeamPoints(
+                    season_id=season_id, week_num=week_num,
+                    matchup_num=matchup_num, team_id=team_id,
+                    points_earned=points
+                )
+                db.session.add(tp)
         else:
             result = score_matchup(season_id, week_num, matchup_num)
             for team in teams:
@@ -411,27 +428,6 @@ def matchup_entry(season_id, week_num, matchup_num):
                            tournament_labels=season.tournament_labels)
 
 
-def _save_position_points(season_id, week_num):
-    """
-    Replace a position night's stored TeamPoints: one row per team per sheet
-    that has bowlers. Scores first, then swaps, so a scoring error leaves the
-    old rows in place.
-    """
-    sheets = score_position_sheets(season_id, week_num)
-    TeamPoints.query.filter_by(season_id=season_id, week_num=week_num).delete()
-    for mnum, result in sheets.items():
-        if result.get('forfeit') == 'both':   # sheet not entered yet
-            continue
-        for team_id, points in result.items():
-            if isinstance(team_id, int):
-                db.session.add(TeamPoints(
-                    season_id=season_id, week_num=week_num,
-                    matchup_num=mnum, team_id=team_id,
-                    points_earned=points,
-                    is_forfeit=result.get('forfeit') is not None,
-                ))
-
-
 def _rescore_saved_points(season_id, week_num, is_position_night):
     """
     Recompute the week's stored TeamPoints in place. Extra-lane games never
@@ -443,7 +439,9 @@ def _rescore_saved_points(season_id, week_num, is_position_night):
     if not rows:
         return
     if is_position_night:
-        _save_position_points(season_id, week_num)
+        pts = score_position_night(season_id, week_num)
+        for tp in rows:
+            tp.points_earned = pts.get(tp.team_id, tp.points_earned)
         return
     results = {}
     for tp in rows:
@@ -638,7 +636,15 @@ def position_entry(season_id, week_num, pairing_num):
 
         db.session.flush()
 
-        _save_position_points(season_id, week_num)
+        # Recalculate position night points (delete all week's points, re-insert once)
+        TeamPoints.query.filter_by(season_id=season_id, week_num=week_num).delete()
+        pts = score_position_night(season_id, week_num)
+        for team_id, points in pts.items():
+            db.session.add(TeamPoints(
+                season_id=season_id, week_num=week_num,
+                matchup_num=matchup_nums[0], team_id=team_id,
+                points_earned=points
+            ))
 
         db.session.commit()
 
