@@ -48,7 +48,7 @@
 
 {% if week.is_position_night %}
 <div class="alert alert-warning">
-  <strong>Position Night:</strong> Enter scores for each team pairing below. Each lane pair is its own matchup: 2 points per game and 2 for total wood.
+  <strong>Position Night:</strong> Enter scores for each team pairing below. Points are aggregated across both lane pairs for each matchup.
 </div>
 {% endif %}
 
@@ -229,50 +229,44 @@
           </div>
           {% endfor %}
           </div>
-          {% set bd = breakdown_by_matchup.get(s.matchup_num) %}
-          {% if bd %}
-          <table class="table table-sm table-bordered mt-2 mb-1" style="font-size:0.8rem">
-            <thead class="table-light"><tr>
-              <th></th>
-              <th class="text-center">{{ bd.team1.name }}</th>
-              <th class="text-center">{{ bd.team2.name }}</th>
-              <th class="text-center">Pt</th>
-            </tr></thead>
-            <tbody>
-            {% for g in bd.games %}
-            <tr>
-              <td class="text-muted">{{ g.label }}</td>
-              <td class="text-center {{ 'fw-bold' if g.winner == bd.team1.id else '' }}">{{ g.t1 }}</td>
-              <td class="text-center {{ 'fw-bold' if g.winner == bd.team2.id else '' }}">{{ g.t2 }}</td>
-              <td class="text-center small">
-                {% if g.winner == bd.team1.id %}{{ bd.team1.name }}
-                {% elif g.winner == bd.team2.id %}{{ bd.team2.name }}
-                {% else %}&mdash;{% endif %}
-              </td>
-            </tr>
-            {% endfor %}
-            <tr class="table-light">
-              <td class="text-muted">Total</td>
-              <td class="text-center {{ 'fw-bold' if bd.series.winner == bd.team1.id else '' }}">{{ bd.series.t1 }}</td>
-              <td class="text-center {{ 'fw-bold' if bd.series.winner == bd.team2.id else '' }}">{{ bd.series.t2 }}</td>
-              <td class="text-center small">
-                {% if bd.series.winner == bd.team1.id %}{{ bd.team1.name }}
-                {% elif bd.series.winner == bd.team2.id %}{{ bd.team2.name }}
-                {% else %}&mdash;{% endif %}
-              </td>
-            </tr>
-            <tr class="table-light">
-              <td class="text-muted">Points</td>
-              <td class="text-center fw-bold">{{ bd.pts.get(bd.team1.id, 0) | points }}</td>
-              <td class="text-center fw-bold">{{ bd.pts.get(bd.team2.id, 0) | points }}</td>
-              <td></td>
-            </tr>
-            </tbody>
-          </table>
-          {% endif %}
         </div>
         {% endif %}
         {% endfor %}
+        {% set bd = breakdown_by_pairing.get(pairing_num) %}
+        {% if bd %}
+        <table class="table table-sm table-bordered mt-2 mb-1" style="font-size:0.8rem">
+          <thead class="table-light"><tr>
+            <th></th>
+            <th class="text-center">{{ bd.team1.name }}</th>
+            <th class="text-center">{{ bd.team2.name }}</th>
+            <th class="text-center">Pt</th>
+          </tr></thead>
+          <tbody>
+          {% for g in bd.games %}
+          <tr>
+            <td class="text-muted">{{ g.label }}</td>
+            <td class="text-center {{ 'fw-bold' if g.winner == bd.team1.id else '' }}">{{ g.t1 }}</td>
+            <td class="text-center {{ 'fw-bold' if g.winner == bd.team2.id else '' }}">{{ g.t2 }}</td>
+            <td class="text-center small">
+              {% if g.winner == bd.team1.id %}{{ bd.team1.name }}
+              {% elif g.winner == bd.team2.id %}{{ bd.team2.name }}
+              {% else %}&mdash;{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          <tr class="table-light">
+            <td class="text-muted">Total</td>
+            <td class="text-center {{ 'fw-bold' if bd.series.winner == bd.team1.id else '' }}">{{ bd.series.t1 }}</td>
+            <td class="text-center {{ 'fw-bold' if bd.series.winner == bd.team2.id else '' }}">{{ bd.series.t2 }}</td>
+            <td class="text-center small">
+              {% if bd.series.winner == bd.team1.id %}{{ bd.team1.name }}
+              {% elif bd.series.winner == bd.team2.id %}{{ bd.team2.name }}
+              {% else %}&mdash;{% endif %}
+            </td>
+          </tr>
+          </tbody>
+        </table>
+        {% endif %}
         {% for row in weekly_team_pts %}
         {% if row.team.id == sched0.team1.id or row.team.id == sched0.team2.id %}
         <span class="badge bg-{{ 'success' if row.points > 8 else 'secondary' }} me-1">

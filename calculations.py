@@ -378,7 +378,7 @@ def get_bowler_stats(bowler_id, season_id, through_week=None):
 # Team matchup scoring
 # ---------------------------------------------------------------------------
 
-def score_matchup(season_id, week_num, matchup_num, game_points=1):
+def score_matchup(season_id, week_num, matchup_num):
     """
     Calculates and returns points for each team in a matchup.
     Returns dict: {team_id: points, ...} plus details.
@@ -386,10 +386,8 @@ def score_matchup(season_id, week_num, matchup_num, game_points=1):
     For regular weeks: 1 pt per game (higher hcp total wins) + 1 pt series.
     A tied game or a tied series splits its point, 0.5 to each team. A game
     with no pins on either side has not been bowled and awards nothing.
-    On a position night each sheet is scored the same way at double value:
-    pass game_points=2 for 2 pts per game + 2 pts series (score_position_night).
-    Forfeit: if one team has 0 bowlers, present team gets all 4 points
-    (8 on a position night).
+    For position nights: aggregation happens at a higher level (score_position_night).
+    Forfeit: if one team has 0 bowlers, present team gets all 4 points.
     """
     season = db.session.get(Season, season_id)
     sched = ScheduleEntry.query.filter_by(
@@ -418,9 +416,9 @@ def score_matchup(season_id, week_num, matchup_num, game_points=1):
     if not t1_has_bowlers and not t2_has_bowlers:
         return {team1_id: 0, team2_id: 0, 'forfeit': 'both'}
     if not t1_has_bowlers:
-        return {team1_id: 0, team2_id: 4 * game_points, 'forfeit': team1_id}
+        return {team1_id: 0, team2_id: 4, 'forfeit': team1_id}
     if not t2_has_bowlers:
-        return {team1_id: 4 * game_points, team2_id: 0, 'forfeit': team2_id}
+        return {team1_id: 4, team2_id: 0, 'forfeit': team2_id}
 
     # Pre-fetch all bowler entries to avoid N+1 handicap queries
     all_bowler_ids = {e.bowler_id for e in t1_entries + t2_entries
@@ -459,24 +457,24 @@ def score_matchup(season_id, week_num, matchup_num, game_points=1):
         t1_g = t1_game_totals[g]
         t2_g = t2_game_totals[g]
         if t1_g > t2_g:
-            t1_pts += game_points
+            t1_pts += 1
         elif t2_g > t1_g:
-            t2_pts += game_points
+            t2_pts += 1
         elif t1_g > 0:   # 0-0 is a game not yet bowled, which awards nothing
-            t1_pts += game_points / 2
-            t2_pts += game_points / 2
+            t1_pts += 0.5
+            t2_pts += 0.5
         game_detail.append({'team1_total': t1_g, 'team2_total': t2_g})
 
     # Series point
     t1_series = sum(t1_game_totals)
     t2_series = sum(t2_game_totals)
     if t1_series > t2_series:
-        t1_pts += game_points
+        t1_pts += 1
     elif t2_series > t1_series:
-        t2_pts += game_points
+        t2_pts += 1
     elif t1_series > 0:
-        t1_pts += game_points / 2
-        t2_pts += game_points / 2
+        t1_pts += 0.5
+        t2_pts += 0.5
 
     return {
         team1_id: t1_pts,
@@ -488,7 +486,7 @@ def score_matchup(season_id, week_num, matchup_num, game_points=1):
     }
 
 
-def get_matchup_breakdown(season_id, week_num, matchup_num, game_points=1):
+def get_matchup_breakdown(season_id, week_num, matchup_num):
     """
     Returns a structured breakdown of one matchup suitable for display.
     {
@@ -497,12 +495,12 @@ def get_matchup_breakdown(season_id, week_num, matchup_num, game_points=1):
       'series': {'t1': X, 't2': Y, 'winner': team_id_or_None},
       'pts': {team1_id: n, team2_id: n},
     }
-    Returns None if no entries exist yet. game_points=2 on a position night.
+    Returns None if no entries exist yet.
     """
     sched = ScheduleEntry.query.filter_by(
         season_id=season_id, week_num=week_num, matchup_num=matchup_num
     ).first()
-    if not sched or sched.team1_id is None or sched.team2_id is None:
+    if not sched:
         return None
     entries_exist = MatchupEntry.query.filter_by(
         season_id=season_id, week_num=week_num, matchup_num=matchup_num
@@ -510,7 +508,7 @@ def get_matchup_breakdown(season_id, week_num, matchup_num, game_points=1):
     if not entries_exist:
         return None
 
-    result = score_matchup(season_id, week_num, matchup_num, game_points)
+    result = score_matchup(season_id, week_num, matchup_num)
     if not result or result.get('forfeit') == 'both':
         return None
 
@@ -543,36 +541,159 @@ def get_matchup_breakdown(season_id, week_num, matchup_num, game_points=1):
     }
 
 
-def score_position_sheets(season_id, week_num):
+def get_position_night_breakdown(season_id, week_num, pairing_num):
     """
-    Position night: every lane-pair sheet is its own matchup, scored at double
-    value. Returns {matchup_num: score_matchup result} for each scheduled sheet
-    (post-season entries with null team IDs are skipped).
+    Position night summary breakdown for display. pairing_num 1 = matchups 1&2, 2 = matchups 3&4.
+    Returns same structure as get_matchup_breakdown, or None if no entries.
     """
-    schedule = (ScheduleEntry.query
-                .filter_by(season_id=season_id, week_num=week_num)
-                .order_by(ScheduleEntry.matchup_num).all())
+    matchup_nums = [1, 2] if pairing_num == 1 else [3, 4]
+    scheds = (ScheduleEntry.query
+              .filter_by(season_id=season_id, week_num=week_num)
+              .filter(ScheduleEntry.matchup_num.in_(matchup_nums))
+              .order_by(ScheduleEntry.matchup_num)
+              .all())
+    if not scheds:
+        return None
+
+    # Fetch all entries for these matchups in one query, then group by (matchup, team)
+    all_week_entries = MatchupEntry.query.filter(
+        MatchupEntry.season_id == season_id,
+        MatchupEntry.week_num == week_num,
+        MatchupEntry.matchup_num.in_(matchup_nums)
+    ).all()
+    if not all_week_entries:
+        return None
+
+    bowler_ids = {e.bowler_id for e in all_week_entries if not e.is_blind and e.bowler_id}
+    entries_by_bowler = get_bowler_entries_bulk(bowler_ids, season_id)
+    entries_by_mnum_team = {}
+    for e in all_week_entries:
+        entries_by_mnum_team.setdefault((e.matchup_num, e.team_id), []).append(e)
+
+    season = db.session.get(Season, season_id)
+    team1 = scheds[0].team1
+    team2 = scheds[0].team2
+    t1_id, t2_id = team1.id, team2.id
+    agg_t1 = [0, 0, 0]
+    agg_t2 = [0, 0, 0]
+
+    for sched in scheds:
+        mnum = sched.matchup_num
+        for team_id, agg in [(t1_id, agg_t1), (t2_id, agg_t2)]:
+            for entry in entries_by_mnum_team.get((mnum, team_id), []):
+                if entry.is_blind:
+                    hcp = season.blind_handicap
+                else:
+                    hcp = calculate_handicap(entry.bowler_id, season_id, week_num,
+                                             entries_by_bowler.get(entry.bowler_id))
+                games = entry_game_slots(entry, season)
+                for i, score in enumerate(games):
+                    if score is not None:
+                        agg[i] += score + hcp
+
+    def winner(a, b):
+        if a > b: return t1_id
+        if b > a: return t2_id
+        return None
+
+    games = [
+        {'label': f'G{i+1}', 't1': agg_t1[i], 't2': agg_t2[i],
+         'winner': winner(agg_t1[i], agg_t2[i])}
+        for i in range(3)
+    ]
+    t1_ser, t2_ser = sum(agg_t1), sum(agg_t2)
     return {
-        sched.matchup_num: score_matchup(season_id, week_num, sched.matchup_num,
-                                         game_points=2)
-        for sched in schedule
-        if sched.team1_id is not None and sched.team2_id is not None
+        'team1': team1, 'team2': team2,
+        'games': games,
+        'series': {'t1': t1_ser, 't2': t2_ser, 'winner': winner(t1_ser, t2_ser)},
+        'pts': {},
     }
 
 
 def score_position_night(season_id, week_num):
     """
-    Position night totals: {team_id: points} summed over the team's sheets.
-    Each sheet awards 2 pts per game (3 games) + 2 pts series = max 8, so a
-    team can take 16 on the night. A tied game or a tied series splits its
-    2 points, 1 to each team.
+    Position night: aggregate all matchup sheets for each team pairing.
+    Returns {team_id: points} — 2 pts per game (3 games) + 2 pts series = max 8 per pairing.
+    A tied game or a tied series splits its 2 points, 1 to each team. The
+    series points wait for game 3, so a night in progress shows only the
+    games won.
     """
-    totals = {}
-    for result in score_position_sheets(season_id, week_num).values():
-        for team_id, points in result.items():
-            if isinstance(team_id, int):
-                totals[team_id] = totals.get(team_id, 0) + points
-    return totals
+    season = db.session.get(Season, season_id)
+    schedule = ScheduleEntry.query.filter_by(
+        season_id=season_id, week_num=week_num
+    ).all()
+
+    # Find unique team pairings (skip post-season entries with null team IDs)
+    pairings = {}
+    for sched in schedule:
+        if sched.team1_id is None or sched.team2_id is None:
+            continue
+        key = tuple(sorted([sched.team1_id, sched.team2_id]))
+        if key not in pairings:
+            pairings[key] = []
+        pairings[key].append(sched.matchup_num)
+
+    # Pre-fetch all entries for the week and all bowler histories to avoid N+1 queries
+    week_entries_all = MatchupEntry.query.filter_by(
+        season_id=season_id, week_num=week_num
+    ).all()
+    bowler_ids = {e.bowler_id for e in week_entries_all if not e.is_blind and e.bowler_id}
+    entries_by_bowler = get_bowler_entries_bulk(bowler_ids, season_id)
+    entries_by_mnum_team = {}
+    for e in week_entries_all:
+        entries_by_mnum_team.setdefault((e.matchup_num, e.team_id), []).append(e)
+
+    result = {}
+    for (t1_id, t2_id), matchup_nums in pairings.items():
+        # Aggregate game hcp totals across all matchups in this pairing
+        agg_t1 = [0, 0, 0]
+        agg_t2 = [0, 0, 0]
+
+        for mnum in matchup_nums:
+            for entries, agg in [
+                (entries_by_mnum_team.get((mnum, t1_id), []), agg_t1),
+                (entries_by_mnum_team.get((mnum, t2_id), []), agg_t2),
+            ]:
+                for entry in entries:
+                    if entry.is_blind:
+                        hcp = season.blind_handicap
+                    else:
+                        hcp = calculate_handicap(entry.bowler_id, season_id, week_num,
+                                                 entries_by_bowler.get(entry.bowler_id))
+                    games = entry_game_slots(entry, season)
+                    for i, score in enumerate(games):
+                        if score is not None:
+                            agg[i] += score + hcp
+
+        t1_pts = 0
+        t2_pts = 0
+        for g in range(3):
+            if agg_t1[g] > agg_t2[g]:
+                t1_pts += 2
+            elif agg_t2[g] > agg_t1[g]:
+                t2_pts += 2
+            elif agg_t1[g] > 0:   # 0-0 is a game not yet bowled
+                t1_pts += 1
+                t2_pts += 1
+
+        # Total wood is decided when the series is finished: no points for
+        # it until game 3 has pins
+        t1_series = sum(agg_t1)
+        t2_series = sum(agg_t2)
+        if agg_t1[2] == 0 and agg_t2[2] == 0:
+            pass
+        elif t1_series > t2_series:
+            t1_pts += 2
+        elif t2_series > t1_series:
+            t2_pts += 2
+        else:
+            t1_pts += 1
+            t2_pts += 1
+
+        result[t1_id] = result.get(t1_id, 0) + t1_pts
+        result[t2_id] = result.get(t2_id, 0) + t2_pts
+
+    return result
 
 
 # ---------------------------------------------------------------------------

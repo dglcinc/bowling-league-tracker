@@ -6,9 +6,6 @@ Team game points: lineup changes in the middle of a series, and ties.
 A tied game or a tied series splits its point between the two teams (0.5
 each on a regular week, 1 each on a position night).
 
-On a position night every lane-pair sheet is its own matchup at double value:
-2 points per game and 2 for total wood, so two sheets are worth 16.
-
 A blind that covers only some games must score in those games: a bowler who
 leaves after game 2 is replaced by a blind in game 3, and a late arrival is
 covered by a blind in the games he missed.
@@ -32,9 +29,8 @@ os.environ['BOWLING_DB_DIR'] = _SCRATCH
 from app import create_app
 from models import (db, Bowler, MatchupEntry, Roster, ScheduleEntry, Season,
                     Team, Week)
-from calculations import (entry_game_slots, get_matchup_breakdown,
-                          score_matchup, score_position_night,
-                          score_position_sheets)
+from calculations import (entry_game_slots, get_position_night_breakdown,
+                          score_matchup, score_position_night)
 
 HCP = 50          # every test bowler carries this prior handicap
 BLIND = 125 + 60  # blind scratch + blind handicap, per game
@@ -165,7 +161,7 @@ class TeamScoringTest(unittest.TestCase):
         db.session.commit()
 
         both = 2 * (140 + HCP)
-        bd = get_matchup_breakdown(self.sid, wk, 1, game_points=2)
+        bd = get_position_night_breakdown(self.sid, wk, 1)
         self.assertEqual([(g['t1'], g['t2']) for g in bd['games']],
                          [(both, both + 10), (both, both + 10),
                           (both, 140 + HCP + BLIND)])
@@ -236,12 +232,13 @@ class TeamScoringTest(unittest.TestCase):
         self._row(wk, self.t2, (140, None, None), x)
         db.session.commit()
 
+        # Game 1 only: 2 points for the game, and none yet for total wood.
         pts = score_position_night(self.sid, wk)
-        self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (4, 0))
+        self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (2, 0))
 
-    def test_position_night_scores_each_sheet_separately(self):
-        # Team 1 wins sheet 1 by 10 a game; team 2 wins sheet 2 by 100 a game.
-        # Added together team 2 would sweep; sheet by sheet it is 8 each.
+    def test_position_night_adds_both_sheets(self):
+        # Team 1 wins sheet 1 by 10 a game, team 2 wins sheet 2 by 100 a game:
+        # the pairing is scored on the two sheets added together, 8 in all.
         wk = 20
         self._week(wk, position_night=True, matchups=(1, 2))
         a, b, _ = self.bowlers[self.t1.id]
@@ -252,24 +249,8 @@ class TeamScoringTest(unittest.TestCase):
         self._row(wk, self.t2, (200, 200, 200), y, matchup=2)
         db.session.commit()
 
-        sheets = score_position_sheets(self.sid, wk)
-        self.assertEqual((sheets[1][self.t1.id], sheets[1][self.t2.id]), (8, 0))
-        self.assertEqual((sheets[2][self.t1.id], sheets[2][self.t2.id]), (0, 8))
         pts = score_position_night(self.sid, wk)
-        self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (8, 8))
-
-    def test_position_night_sheet_takes_all_sixteen(self):
-        wk = 19
-        self._week(wk, position_night=True, matchups=(1, 2))
-        a, b, _ = self.bowlers[self.t1.id]
-        x, y, _ = self.bowlers[self.t2.id]
-        for m, (p, q) in ((1, (a, x)), (2, (b, y))):
-            self._row(wk, self.t1, (150, 150, 150), p, matchup=m)
-            self._row(wk, self.t2, (140, 140, 140), q, matchup=m)
-        db.session.commit()
-
-        pts = score_position_night(self.sid, wk)
-        self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (16, 0))
+        self.assertEqual((pts[self.t1.id], pts[self.t2.id]), (0, 8))
 
 
 if __name__ == '__main__':
