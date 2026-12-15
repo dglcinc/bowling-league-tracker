@@ -30,7 +30,7 @@
   &nbsp;|&nbsp; Pairing {{ pairing_num }}:
   {{ teams[0].name }} vs {{ teams[1].name }}
 </h4>
-<p class="text-muted small">Scores are totaled across both lane pairs for this matchup. Enter each lane pair's score sheet below.</p>
+<p class="text-muted small">Each lane pair is its own matchup: 2 points per game and 2 for total wood. Enter each lane pair's score sheet below.</p>
 
 <form method="post">
 {% for sched in scheds %}
@@ -186,7 +186,7 @@ function onBowlerChange(e) {
     if (span) span.textContent = blindHcp;
     [1, 2, 3].forEach(g => {
       const inp = tr.querySelector(`input[name$="_game${g}"]`);
-      if (inp && !inp.value && liveTotals.started(g)) inp.value = blindScratch;
+      if (inp && !inp.value && liveTotals.started(g, sel.dataset.mnum)) inp.value = blindScratch;
     });
   } else {
     tr.classList.remove('blind-row');

@@ -3,12 +3,14 @@
   Live team totals for the score entry pages (matchup_entry, position_entry).
   Needs `teams`, `roster_data` and `season` in context. Include it inside the
   form, below the score tables. It reads every row that holds a
-  select.bowler-select (data-team = team number) and inputs named *_game1..3,
-  so rows on several lane pairs add up, as position night scoring does.
+  select.bowler-select (data-team = team number) and inputs named *_game1..3.
+  When the page passes `scheds` (position night) each lane pair gets its own
+  block of totals, from the rows whose select carries that data-mnum, because
+  every sheet is scored on its own.
 
   A game counts as started once a rostered bowler on either team has a score
-  in it. A blind adds its pins only to started games, and its score cell is
-  filled when the game starts. The arithmetic mirrors score_matchup() in
+  on that sheet. A blind adds its pins only to started games, and its score
+  cell is filled when the game starts. The arithmetic mirrors score_matchup() in
   calculations.py; change the two together.
 #}
 <style>
@@ -25,10 +27,11 @@
         <th>G1</th><th>G2</th><th>G3</th><th>Series</th>
       </tr>
     </thead>
-    <tbody>
+    {% for grp in (scheds if scheds is defined else [none]) %}
+    <tbody data-live-group="{{ grp.matchup_num if grp else '' }}">
       {% for team in teams %}
       <tr data-live-team="{{ team.number }}" data-live-name="{{ team.name }}">
-        <td class="text-start">{{ team.name }}</td>
+        <td class="text-start">{{ team.name }}{% if grp %} <span class="text-muted small">— {% if grp.lane_pair %}Lanes {{ grp.lane_pair }}{% else %}Matchup {{ grp.matchup_num }}{% endif %}</span>{% endif %}</td>
         <td></td><td></td><td></td><td class="fw-bold"></td>
       </tr>
       {% endfor %}
@@ -37,6 +40,7 @@
         <td></td><td></td><td></td><td></td>
       </tr>
     </tbody>
+    {% endfor %}
   </table>
 </div>
 <script>
@@ -49,8 +53,13 @@ window.liveTotals = (function () {
   // Bowlers with no prior handicap and under six games: handicap comes from tonight's average
   const tonight = new Set([{% for bid, r in roster_data.items() if r.tonight %}{{ bid }},{% endfor %}]);
   const box = document.getElementById('live-totals');
-  const teamRows = [...box.querySelectorAll('tr[data-live-team]')];
-  const leadRow = box.querySelector('tr[data-live-lead]');
+  // One block of totals per sheet; group '' takes every row on the page
+  const groups = [...box.querySelectorAll('tbody[data-live-group]')].map(tb => ({
+    id: tb.dataset.liveGroup,
+    teamRows: [...tb.querySelectorAll('tr[data-live-team]')],
+    leadRow: tb.querySelector('tr[data-live-lead]'),
+    prevStarted: null,
+  }));
 
   function val(inp) {
     if (!inp || inp.value.trim() === '') return null;
@@ -71,6 +80,7 @@ window.liveTotals = (function () {
       return {
         tr: tr,
         team: sel.dataset.team,
+        group: sel.dataset.mnum || '',
         blind: sel.value === 'BLIND',
         bowler: parseInt(sel.value, 10) || null,
         games: [1, 2, 3].map(g => tr.querySelector(`input[name$="_game${g}"]`)),
@@ -91,21 +101,28 @@ window.liveTotals = (function () {
     return roundHalfEven((hcpBase - avg) * hcpFactor);
   }
 
-  let prevStarted = null;
+  function groupRows(grp, all) {
+    return grp.id === '' ? all : all.filter(r => r.group === grp.id);
+  }
 
   // fillBlinds: put the blind score into a game that has just started
   function refresh(fillBlinds) {
-    const rs = rows();
+    const all = rows();
+    groups.forEach(grp => refreshGroup(grp, groupRows(grp, all), fillBlinds));
+  }
+
+  function refreshGroup(grp, rs, fillBlinds) {
+    const teamRows = grp.teamRows, leadRow = grp.leadRow;
     const started = startedGames(rs);
-    if (fillBlinds && prevStarted) {
+    if (fillBlinds && grp.prevStarted) {
       started.forEach((s, g) => {
-        if (!s || prevStarted[g]) return;
+        if (!s || grp.prevStarted[g]) return;
         rs.forEach(r => {
           if (r.blind && r.games[g] && r.games[g].value === '') r.games[g].value = blindScratch;
         });
       });
     }
-    prevStarted = started;
+    grp.prevStarted = started;
 
     const totals = {};
     teamRows.forEach(tr => { totals[tr.dataset.liveTeam] = [0, 0, 0]; });
@@ -158,7 +175,11 @@ window.liveTotals = (function () {
 
   return {
     refresh: () => refresh(false),
-    started: g => startedGames(rows())[g - 1],
+    // mnum: the sheet a row sits on (position night); omit on a single-sheet page
+    started: (g, mnum) => {
+      const grp = groups.find(x => x.id === String(mnum || '')) || groups[0];
+      return startedGames(groupRows(grp, rows()))[g - 1];
+    },
   };
 })();
 </script>
