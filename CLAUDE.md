@@ -11,12 +11,12 @@ Teams: 4. Bowlers: ~65 total (mix of active and inactive).
 
 **Important:** Never put player names, team names (which are player surnames), or any other personal information in the repository, code, comments, or documentation.
 
-## Repo / Branch State (as of 2026-12-05)
+## Repo / Branch State (as of 2026-12-14)
 
 - GitHub: `dglcinc/bowling-league-tracker` (private)
 - Local clone: `~/github/bowling-league-tracker`
-- No open PRs.
-- PRs #37–#196 merged to main (#196 live team totals on the score entry pages, blinds fill as each game starts, unbowled games award no point, deployed 2026-12-05; #195 a tied game or series splits its point, deployed 2026-11-30 with 2026-2027 week 9 matchup 2 rescored; #192 licence files and SPDX headers; #193 partial blinds score in the game slots they cover, with 2026-2027 week 8 matchup 3 rescored; #194 weekly email standings show each team's points for the week — both deployed 2026-11-23); #133 closed unmerged (functionality replaced by `query_db` in #135; tool-schema shape obsoleted by #138); #145 superseded by #146 (CC-me checkbox replaced by BCC-all-recipients).
+- Open PRs: #197 (stage CLAUDE.md into a core plus rules files), #198 and #199 (email draft and Cancel fixes; #199 is stacked on #198).
+- PRs #37–#201 merged to main (#201 a position night is 8 points per team pairing with the wood points held until game 3, deployed 2026-12-14 after #200 briefly scored each sheet on its own; #196 live team totals on the score entry pages, blinds fill as each game starts, unbowled games award no point, deployed 2026-12-05; #195 a tied game or series splits its point, deployed 2026-11-30 with 2026-2027 week 9 matchup 2 rescored; #192 licence files and SPDX headers; #193 partial blinds score in the game slots they cover, with 2026-2027 week 8 matchup 3 rescored; #194 weekly email standings show each team's points for the week — both deployed 2026-11-23); #133 closed unmerged (functionality replaced by `query_db` in #135; tool-schema shape obsoleted by #138); #145 superseded by #146 (CC-me checkbox replaced by BCC-all-recipients).
 
 ## League Structure
 
@@ -45,6 +45,8 @@ Teams: 4. Bowlers: ~65 total (mix of active and inactive).
 - The series points are awarded once game 3 has pins, so after game 1 a pairing shows 2 points, and 8 when the night is done
 - A team with no bowlers on either sheet loses every game bowled: 8 points to the team present
 - Max 8 points per position-night matchup = 16 total weekly (same max as regular)
+- David calls a team pairing a "matchup"; the entry pages use the word for one lane-pair sheet. "8 points per matchup" means per pairing.
+- `_rescore_saved_points` updates a position night's rows in place by team, so the week must hold one `TeamPoints` row per team; to rescore by hand, delete the week's rows and insert one per team from `score_position_night`.
 - Lane assignments determined by standings: top-2 teams play each other, bottom-2 play each other
 - **Auto-assigned**: whenever prior week's scores are saved, the position night's ScheduleEntry rows update automatically if the position night hasn't been entered yet
 
@@ -270,7 +272,7 @@ Production is live at **https://mlb.dglc.com** on Mac Mini M4 (`utilityserver@10
 - Health check: `check_health.py` + `com.dglc.bowling-health` launchd timer (5-min interval). Two independent probes per run: `local` (`http://localhost:5001/healthz` — gunicorn on this host) and `public` (`https://mlb.dglc.com/healthz` — DNS + Pi nginx + TLS + app). Each emails `david@dglc.com` via Graph API on first failure and again on recovery. Sentinels `/tmp/bowling-health-down` (local) and `/tmp/bowling-health-public-down` (public) prevent repeat alerts. Logs: `/tmp/bowling-health.log` / `/tmp/bowling-health.err`. The public probe exists because the local probe alone misses Pi/network outages — the app stays "up" on the Mac while the public URL is unreachable, exactly the case that produced no alert on 2026-05-07.
 - **wsgi.py**: gunicorn entrypoint (`from app import create_app; app = create_app()`). Must exist in repo root — plist uses `wsgi:app`. Was lost in a rebase on 2026-04-26 causing a production outage; now tracked in git.
 
-Claude Code runs directly on the production server — do not SSH to `10.0.0.84`, run commands locally.
+Claude Code runs directly on the production server — do not SSH to `10.0.0.84`, run commands locally. Production serves from this clone, so keep it on `main` and make code edits in a separate `git worktree`; a feature branch checked out here puts unmerged templates under the live app. After a restart gunicorn takes about 10 seconds to answer `/healthz`.
 
 **Preview a branch before merging**: `~/bin/preview-bowling.sh <branch>` checks the branch out in the `~/github/bowling-preview` worktree, copies production's DB to `~/bowling-data-preview/league.db` (fresh on every start), and runs gunicorn on port 5002 with `BOWLING_DB_DIR` pointing at the copy (`config.get_db_path()` honours that override). It prints the LAN URL and a magic-link sign-in for the editor. No `.env` is loaded there, so email, Turnstile, passkeys and the Ask tab are off. `preview-bowling.sh stop` ends it. Production on 5001 is untouched; note that `pkill -f "gunicorn.*wsgi"` would also kill the preview. Test scripts that write should also set `BOWLING_DB_DIR` to a scratch copy — never POST against `~/bowling-data/league.db`.
 
